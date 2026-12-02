@@ -40,6 +40,10 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
-.claude-flow/
 ruvector.db
 landing
+
+# Local working notes (not part of the project)
+REVIEW_FINDINGS.md
+landing-plan.md
+.audit/
