@@ -3,95 +3,109 @@ import { buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
-import ClientStatusBadge from '../ClientStatusBadge'
+import ClientStageBadge from '../ClientStageBadge'
 import ClientTypeBadge from '../ClientTypeBadge'
+import { PROPERTY_TYPE_LABELS, SALE_TYPE_LABELS } from '@/lib/constants/labels'
+import { getMailtoUrl, getTelUrl } from '@/lib/contact'
 import type { Client } from '@/types/client'
 
-/**
- * A label-value display row used throughout the InfoTab.
- * Renders horizontally on sm+ screens and stacks vertically on mobile.
- *
- * @param label - The field label (e.g. "Email", "Budget").
- * @param value - The field value; null/undefined renders a dash placeholder.
- * @returns A single row JSX element.
- */
 function Row({ label, value }: { label: string; value: React.ReactNode }) {
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4">
-      <span className="text-sm font-medium text-muted-foreground w-36 shrink-0">{label}</span>
-      <span className="text-sm text-gray-900">{value ?? '—'}</span>
+    <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-4">
+      <span className="w-40 shrink-0 text-sm font-medium text-ink-subtle">
+        {label}
+      </span>
+      <span className="text-sm text-ink">{value ?? '—'}</span>
     </div>
   )
 }
 
-/**
- * Formats a budget range as a USD currency string using the browser's Intl API.
- * Produces full dollar amounts (e.g. "$250,000") rather than abbreviated suffixes
- * for precision on the detail view.
- *
- * @param min - Minimum budget in dollars, or null if not set.
- * @param max - Maximum budget in dollars, or null if not set.
- * @returns A formatted budget string, or a dash placeholder if both are null.
- */
-function formatBudget(min: number | null, max: number | null): string {
-  if (!min && !max) return '--'
+function formatBudget(min: number | null, max: number | null): string | null {
+  if (min == null && max == null) return null
   const fmt = (n: number) =>
-    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(n)
-  if (min && max) return `${fmt(min)} - ${fmt(max)}`
-  if (min) return `From ${fmt(min)}`
-  return `Up to ${fmt(max!)}`
+    new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+      maximumFractionDigits: 0,
+    }).format(n)
+  if (min != null && max != null) return `${fmt(min)} – ${fmt(max)}`
+  if (min != null) return `Desde ${fmt(min)}`
+  return `Hasta ${fmt(max!)}`
 }
 
-/**
- * Info tab within the client detail page.
- *
- * Renders the client's contact details and, for buyers only, their property
- * preference fields. Seller-specific fields (budget, property types, locations,
- * bedrooms, bathrooms) are omitted when the client_type is 'seller'.
- *
- * @param client - The full Client row to display.
- * @returns The info tab JSX.
- */
 export default function InfoTab({ client }: { client: Client }) {
+  const telHref = getTelUrl(client.phone)
+  const mailHref = getMailtoUrl(client.email)
+
+  const propertyTypeLabels = client.property_types?.length
+    ? client.property_types.map((pt) => PROPERTY_TYPE_LABELS[pt] ?? pt).join(', ')
+    : null
+
   return (
     <div className="space-y-4">
-      <Card>
+      <Card className="ring-hairline">
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>Client Details</CardTitle>
-          <Link href={`/clients/${client.id}/edit`} className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}>Edit</Link>
+          <CardTitle className="text-base font-medium text-ink">Datos del cliente</CardTitle>
+          <Link
+            href={`/clients/${client.id}/edit`}
+            className={cn(buttonVariants({ variant: 'outline', size: 'sm' }))}
+          >
+            Editar
+          </Link>
         </CardHeader>
         <CardContent className="space-y-3">
-          <Row label="Type" value={<ClientTypeBadge type={client.client_type} />} />
-          <Row label="Status" value={<ClientStatusBadge status={client.status} />} />
+          <Row label="Tipo" value={<ClientTypeBadge type={client.client_type} />} />
+          <Row label="Etapa" value={<ClientStageBadge stage={client.stage ?? 'lead'} />} />
           <Separator />
-          <Row label="Email" value={client.email} />
-          <Row label="Phone" value={client.phone} />
+          <Row
+            label="Teléfono"
+            value={
+              telHref ? (
+                <a href={telHref} className="text-interaction underline underline-offset-4">
+                  {client.phone}
+                </a>
+              ) : null
+            }
+          />
+          <Row
+            label="Correo electrónico"
+            value={
+              mailHref ? (
+                <a href={mailHref} className="text-interaction underline underline-offset-4">
+                  {client.email}
+                </a>
+              ) : null
+            }
+          />
           <Separator />
-          <Row label="Sale Type" value={client.sale_type ? (client.sale_type === 'cash' ? 'Cash' : 'Loan (Prestamo)') : null} />
+          <Row
+            label="Forma de pago"
+            value={client.sale_type ? SALE_TYPE_LABELS[client.sale_type] : null}
+          />
           {client.client_type === 'buyer' && (
             <>
-              <Row label="Budget" value={formatBudget(client.budget_min, client.budget_max)} />
               <Row
-                label="Property Types"
-                value={client.property_types?.join(', ') ?? null}
+                label="Presupuesto"
+                value={formatBudget(client.budget_min, client.budget_max)}
               />
+              <Row label="Tipos de propiedad" value={propertyTypeLabels} />
               <Row
-                label="Locations"
+                label="Pueblos / zonas"
                 value={client.preferred_locations?.join(', ') ?? null}
               />
               <Row
-                label="Bedrooms"
+                label="Cuartos"
                 value={
-                  client.bedrooms_min || client.bedrooms_max
-                    ? `${client.bedrooms_min ?? '?'} – ${client.bedrooms_max ?? '?'}`
+                  client.bedrooms_min != null || client.bedrooms_max != null
+                    ? `${client.bedrooms_min ?? 'Cualquiera'} – ${client.bedrooms_max ?? 'Cualquiera'}`
                     : null
                 }
               />
               <Row
-                label="Bathrooms"
+                label="Baños"
                 value={
-                  client.bathrooms_min || client.bathrooms_max
-                    ? `${client.bathrooms_min ?? '?'} – ${client.bathrooms_max ?? '?'}`
+                  client.bathrooms_min != null || client.bathrooms_max != null
+                    ? `${client.bathrooms_min ?? 'Cualquiera'} – ${client.bathrooms_max ?? 'Cualquiera'}`
                     : null
                 }
               />
@@ -101,10 +115,14 @@ export default function InfoTab({ client }: { client: Client }) {
       </Card>
 
       {client.notes && (
-        <Card>
-          <CardHeader><CardTitle>Notes</CardTitle></CardHeader>
+        <Card className="ring-hairline">
+          <CardHeader>
+            <CardTitle className="text-base font-medium text-ink">Notas privadas</CardTitle>
+          </CardHeader>
           <CardContent>
-            <p className="text-sm text-gray-700 whitespace-pre-wrap">{client.notes}</p>
+            <p className="whitespace-pre-wrap text-sm leading-relaxed text-ink-soft">
+              {client.notes}
+            </p>
           </CardContent>
         </Card>
       )}
