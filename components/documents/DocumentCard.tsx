@@ -3,50 +3,30 @@
 import { useState } from 'react'
 import { deleteDocumentAction, updateDocumentStatusAction } from '@/app/actions/documents'
 import { getSignedUrl } from '@/lib/storage/uploadFile'
+import { DOC_TYPE_LABELS } from '@/lib/constants/labels'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import DocumentStatusBadge from './DocumentStatusBadge'
 import { toast } from 'sonner'
-import { FileText, Trash2, Download } from 'lucide-react'
+import { Download, FileText, Trash2 } from 'lucide-react'
 import type { Document, DocStatus } from '@/types/document'
 
-const DOC_TYPE_LABELS: Record<string, string> = {
-  id: 'ID / Identification',
-  pre_approval_letter: 'Pre-Approval Letter',
-  contract: 'Contract',
-  other: 'Other',
-}
-
-/**
- * Props for the DocumentCard component.
- */
 interface DocumentCardProps {
-  /** The document record to display. */
   doc: Document
-  /** Callback invoked after the document has been successfully deleted from the database. */
   onDelete: (id: string) => void
-  /** Callback invoked after the document's status has been successfully updated in the database. */
   onStatusChange: (id: string, status: DocStatus) => void
 }
 
-/**
- * Card component representing a single uploaded client document.
- *
- * Provides inline status change (pending/received/verified) via a select dropdown
- * and a delete action with a confirmation prompt. Both mutations write to Supabase
- * directly from the client using the browser Supabase client (anon key + RLS).
- *
- * The download link opens file_url in a new tab, which points to Supabase Storage.
- *
- * @param props - DocumentCardProps including the document record and mutation callbacks.
- * @returns A card JSX element displaying document metadata and action controls.
- */
-export default function DocumentCard({ doc, onDelete, onStatusChange }: DocumentCardProps) {
+export default function DocumentCard({
+  doc,
+  onDelete,
+  onStatusChange,
+}: DocumentCardProps) {
   const [deleting, setDeleting] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  const [confirmOpen, setConfirmOpen] = useState(false)
 
-  // Documents live in a private bucket. file_url holds the storage PATH; mint a short-lived
-  // signed URL on click. Legacy rows may still hold a full http URL — open those directly.
   async function handleDownload() {
     if (!doc.file_url) return
     if (/^https?:\/\//i.test(doc.file_url)) {
@@ -58,79 +38,110 @@ export default function DocumentCard({ doc, onDelete, onStatusChange }: Document
       const signed = await getSignedUrl('documents', doc.file_url, 3600)
       window.open(signed, '_blank', 'noopener,noreferrer')
     } catch {
-      toast.error('Failed to open document')
+      toast.error('No se pudo abrir el documento.')
     } finally {
       setDownloading(false)
     }
   }
 
-  async function handleDelete() {
-    if (!confirm('Delete this document?')) return
+  async function handleConfirmDelete() {
     setDeleting(true)
     const result = await deleteDocumentAction(doc.id, doc.client_id)
-    if (!result.ok) { toast.error(result.error); setDeleting(false); return }
-    toast.success('Document deleted')
+    setDeleting(false)
+    if (!result.ok) {
+      toast.error(result.error)
+      return
+    }
+    setConfirmOpen(false)
+    toast.success('Documento eliminado')
     onDelete(doc.id)
   }
 
   async function handleStatusChange(status: DocStatus) {
     const result = await updateDocumentStatusAction(doc.id, doc.client_id, status)
-    if (!result.ok) { toast.error(result.error); return }
+    if (!result.ok) {
+      toast.error(result.error)
+      return
+    }
     onStatusChange(doc.id, status)
-    toast.success('Status updated')
+    toast.success('Estado actualizado')
   }
 
   return (
-    <Card>
-      <CardContent className="pt-4 space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
-            <FileText className="w-4 h-4 text-muted-foreground shrink-0" />
-            <div className="min-w-0">
-              <p className="text-sm font-medium truncate">{doc.file_name ?? 'Document'}</p>
-              <p className="text-xs text-muted-foreground">{DOC_TYPE_LABELS[doc.doc_type]}</p>
+    <>
+      <Card className="ring-hairline">
+        <CardContent className="space-y-3 pt-4">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <FileText className="h-4 w-4 shrink-0 text-ink-subtle" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-ink">
+                  {doc.file_name ?? 'Documento'}
+                </p>
+                <p className="text-xs text-ink-subtle">
+                  {DOC_TYPE_LABELS[doc.doc_type] ?? doc.doc_type}
+                </p>
+              </div>
+            </div>
+            <DocumentStatusBadge status={doc.doc_status} />
+          </div>
+
+          {doc.notes && (
+            <p className="rounded-lg bg-canvas px-3 py-2 text-xs text-ink-soft">
+              {doc.notes}
+            </p>
+          )}
+
+          <div className="flex items-center justify-between gap-2">
+            <select
+              aria-label="Cambiar estado del documento"
+              value={doc.doc_status}
+              onChange={(e) => handleStatusChange(e.target.value as DocStatus)}
+              className="min-h-11 md:min-h-8 rounded-lg border border-input bg-surface px-2.5 text-sm md:text-xs"
+            >
+              <option value="pending">Pendiente</option>
+              <option value="received">Recibido</option>
+              <option value="verified">Verificado</option>
+            </select>
+            <div className="flex gap-1">
+              {doc.file_url && (
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  aria-label="Abrir documento"
+                  onClick={handleDownload}
+                  disabled={downloading}
+                >
+                  <Download className="h-4 w-4" />
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                aria-label="Eliminar documento"
+                className="text-destructive hover:text-destructive"
+                onClick={() => setConfirmOpen(true)}
+                disabled={deleting}
+              >
+                <Trash2 className="h-4 w-4" />
+              </Button>
             </div>
           </div>
-          <DocumentStatusBadge status={doc.doc_status} />
-        </div>
+        </CardContent>
+      </Card>
 
-        {doc.notes && (
-          <p className="text-xs text-muted-foreground bg-gray-50 rounded p-2">{doc.notes}</p>
-        )}
-
-        <div className="flex items-center justify-between gap-2">
-          <select
-            value={doc.doc_status}
-            onChange={(e) => handleStatusChange(e.target.value as DocStatus)}
-            className="text-xs h-7 rounded border border-input bg-background px-2"
-          >
-            <option value="pending">Pending</option>
-            <option value="received">Received</option>
-            <option value="verified">Verified</option>
-          </select>
-          <div className="flex gap-1">
-            {doc.file_url && (
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                onClick={handleDownload}
-                disabled={downloading}
-              >
-                <Download className="w-3.5 h-3.5" />
-              </Button>
-            )}
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              className="text-destructive hover:text-destructive"
-              onClick={handleDelete}
-              disabled={deleting}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </Button>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="¿Eliminar este documento?"
+        description="El archivo se borrará de forma permanente de la ficha de este cliente."
+        confirmLabel="Sí, eliminar"
+        destructive
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+      />
+    </>
   )
 }

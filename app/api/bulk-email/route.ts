@@ -1,98 +1,230 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
-import { sendClientEmail } from '@/lib/resend/sendClientEmail'
-import { applyTemplate } from '@/lib/email/templates'
-import { isRateLimited } from '@/lib/rateLimit'
+import {
+  isEmailServiceConfigured,
+  sendClientEmailsBatch,
+  type ClientEmailParams,
+} from '@/lib/resend/sendClientEmail'
+import { applyTemplate, usesPropertyAddressToken } from '@/lib/email/templates'
+import { checkPersistentRateLimit } from '@/lib/rateLimit'
+import { bulkEmailSchema } from '@/lib/validation/schemas'
 import type { Client } from '@/types/client'
 
-/** Maximum recipients accepted in a single bulk-email request. */
-const MAX_RECIPIENTS = 100
+export const maxDuration = 60
 
-// POST /api/bulk-email { clientIds, subject, body } — sends one templated email per client via
-// Resend and logs a client_history row per success. Clients are re-fetched with
-// .eq('realtor_id', user.id) so posted ids are never trusted. Templating: {{clientName}} and
-// {{propertyAddress}} (first preferred location). Response: { sent, skipped }.
+const DAILY_REALTOR_EMAIL_CAP = 20
+const DAILY_GLOBAL_EMAIL_CAP = 70
+
 export async function POST(request: NextRequest) {
   const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-
-  // One bulk send per 10s per realtor keeps a stray double-click from double-emailing.
-  if (isRateLimited(`bulk-email:${user.id}`, 1, 10_000)) {
-    return NextResponse.json({ error: 'Please wait a moment before sending again' }, { status: 429 })
+  const {
+    data: { user },
+  } = await supabase.auth.getUser()
+  if (!user) {
+    return NextResponse.json(
+      { error: 'Tu sesión expiró. Vuelve a entrar para enviar correos.' },
+      { status: 401 }
+    )
   }
 
-  let body: { clientIds?: unknown; subject?: unknown; body?: unknown }
+  if (!isEmailServiceConfigured()) {
+    return NextResponse.json(
+      {
+        error:
+          'El servicio de correo aún no está configurado. Contacta al administrador o contacta al cliente por WhatsApp.',
+      },
+      { status: 503 }
+    )
+  }
+
+  const limited = await checkPersistentRateLimit(
+    supabase,
+    `bulk-email:${user.id}`,
+    1,
+    10
+  )
+  if (limited) {
+    return NextResponse.json(
+      { error: 'Espera unos segundos antes de enviar otro correo.' },
+      { status: 429 }
+    )
+  }
+
+  let rawBody: unknown
   try {
-    body = await request.json()
+    rawBody = await request.json()
   } catch {
-    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 })
+    return NextResponse.json({ error: 'Solicitud inválida.' }, { status: 400 })
   }
 
-  const { clientIds, subject, body: messageBody } = body
-  if (!Array.isArray(clientIds) || clientIds.length === 0) {
-    return NextResponse.json({ error: 'clientIds required' }, { status: 400 })
+  const parsed = bulkEmailSchema.safeParse(rawBody)
+  if (!parsed.success) {
+    const firstMsg =
+      parsed.error.issues[0]?.message ?? 'Verifica el asunto, el mensaje y los destinatarios.'
+    return NextResponse.json({ error: firstMsg }, { status: 400 })
   }
-  if (clientIds.length > MAX_RECIPIENTS) {
-    return NextResponse.json({ error: `Too many recipients (max ${MAX_RECIPIENTS})` }, { status: 400 })
-  }
-  if (!clientIds.every((id): id is string => typeof id === 'string')) {
-    return NextResponse.json({ error: 'clientIds must be strings' }, { status: 400 })
-  }
-  if (typeof subject !== 'string' || !subject.trim()) {
-    return NextResponse.json({ error: 'subject required' }, { status: 400 })
-  }
-  if (typeof messageBody !== 'string' || !messageBody.trim()) {
-    return NextResponse.json({ error: 'body required' }, { status: 400 })
+
+  const { clientIds, subject, body: messageBody, propertyAddress } = parsed.data
+
+  if (
+    (usesPropertyAddressToken(subject) || usesPropertyAddressToken(messageBody)) &&
+    !propertyAddress?.trim()
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          'Este mensaje menciona una dirección de propiedad. Escríbela antes de enviarlo.',
+      },
+      { status: 400 }
+    )
   }
 
   const { data: profile } = await supabase
     .from('profiles')
-    .select('name')
+    .select('name, email')
     .eq('id', user.id)
     .single()
 
-  // Scope to the realtor's own clients — posted ids alone are never trusted.
   const { data: clients, error: clientsError } = await supabase
     .from('clients')
-    .select('*')
+    .select('id, name, email, email_opt_out')
     .eq('realtor_id', user.id)
     .in('id', clientIds)
 
   if (clientsError) {
-    return NextResponse.json({ error: 'Failed to load clients' }, { status: 500 })
+    return NextResponse.json(
+      { error: 'No se pudieron cargar los clientes seleccionados.' },
+      { status: 500 }
+    )
   }
 
-  const realtorName = profile?.name ?? 'Your Realtor'
-  let sent = 0
-  let skipped = 0
+  const realtorName = profile?.name?.trim() || 'Tu corredora'
+  const replyToEmail = profile?.email?.trim() || user.email || null
 
-  for (const client of (clients ?? []) as Client[]) {
-    if (!client.email) { skipped++; continue }
-    const vars = {
-      clientName: client.name,
-      propertyAddress: client.preferred_locations?.[0] ?? null,
+  const eligible: Array<{
+    client: Pick<Client, 'id' | 'name' | 'email' | 'email_opt_out'>
+    renderedSubject: string
+    renderedBody: string
+  }> = []
+
+  let skippedNoEmail = 0
+  let skippedOptOut = 0
+
+  for (const c of (clients ?? []) as Array<
+    Pick<Client, 'id' | 'name' | 'email' | 'email_opt_out'>
+  >) {
+    if (c.email_opt_out) {
+      skippedOptOut++
+      continue
     }
-    try {
-      await sendClientEmail({
-        to: client.email,
-        subject: applyTemplate(subject, vars),
-        body: applyTemplate(messageBody, vars),
-        realtorName,
-      })
-      await supabase.from('client_history').insert({
-        client_id: client.id,
+    if (!c.email?.trim()) {
+      skippedNoEmail++
+      continue
+    }
+    const vars = {
+      clientName: c.name,
+      propertyAddress: propertyAddress?.trim() || null,
+    }
+    eligible.push({
+      client: c,
+      renderedSubject: applyTemplate(subject, vars),
+      renderedBody: applyTemplate(messageBody, vars),
+    })
+  }
+
+  if (eligible.length === 0) {
+    return NextResponse.json(
+      {
+        sent: 0,
+        failed: 0,
+        skippedNoEmail,
+        skippedOptOut,
+        error: 'Ninguno de los clientes seleccionados tiene un correo disponible para recibir mensajes.',
+      },
+      { status: 400 }
+    )
+  }
+
+  // Enforce Resend free-tier daily budget using email_send_logs when table exists
+  try {
+    const utcDayStart = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`
+    const { count: realtorTodayCount } = await supabase
+      .from('email_send_logs')
+      .select('id', { count: 'exact', head: true })
+      .eq('realtor_id', user.id)
+      .gte('created_at', utcDayStart)
+
+    if ((realtorTodayCount ?? 0) + eligible.length > DAILY_REALTOR_EMAIL_CAP) {
+      return NextResponse.json(
+        {
+          error: `Por seguridad, el límite diario es de ${DAILY_REALTOR_EMAIL_CAP} correos por cuenta. Selecciona menos destinatarios o intenta mañana.`,
+        },
+        { status: 429 }
+      )
+    }
+
+    const { count: globalTodayCount } = await supabase
+      .from('email_send_logs')
+      .select('id', { count: 'exact', head: true })
+      .gte('created_at', utcDayStart)
+
+    if ((globalTodayCount ?? 0) + eligible.length > DAILY_GLOBAL_EMAIL_CAP) {
+      return NextResponse.json(
+        {
+          error: 'Se alcanzó el límite diario de envíos por hoy. Intenta mañana o contacta por WhatsApp.',
+        },
+        { status: 429 }
+      )
+    }
+  } catch {
+    // Graceful when table is not yet migrated
+  }
+
+  const payloads: ClientEmailParams[] = eligible.map((item) => ({
+    to: item.client.email!,
+    subject: item.renderedSubject,
+    body: item.renderedBody,
+    realtorName,
+    realtorEmail: replyToEmail,
+  }))
+
+  const { succeededIndices, failedIndices } = await sendClientEmailsBatch(payloads)
+
+  if (succeededIndices.length > 0) {
+    const historyRows = succeededIndices.map((idx) => {
+      const item = eligible[idx]
+      return {
+        client_id: item.client.id,
         realtor_id: user.id,
         event_type: 'email',
-        description: `Bulk email sent: ${applyTemplate(subject, vars)}`,
-        metadata: { channel: 'bulk_email' },
+        description: `Correo enviado: ${item.renderedSubject}`,
+        metadata: { channel: 'client_email' },
+      }
+    })
+    await supabase.from('client_history').insert(historyRows)
+
+    try {
+      const logRows = succeededIndices.map((idx) => {
+        const item = eligible[idx]
+        return {
+          realtor_id: user.id,
+          client_id: item.client.id,
+          email_type: eligible.length > 1 ? 'bulk' : 'direct',
+          recipient_email: item.client.email!,
+          subject: item.renderedSubject,
+          status: 'sent',
+        }
       })
-      sent++
-    } catch (err) {
-      console.error('[bulk-email] send failed for', client.id, err)
-      skipped++
+      await supabase.from('email_send_logs').insert(logRows)
+    } catch {
+      // Non-fatal if audit table not yet migrated
     }
   }
 
-  return NextResponse.json({ sent, skipped })
+  return NextResponse.json({
+    sent: succeededIndices.length,
+    failed: failedIndices.length,
+    skippedNoEmail,
+    skippedOptOut,
+  })
 }

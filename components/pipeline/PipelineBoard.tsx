@@ -2,141 +2,208 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { createClient } from '@/lib/supabase/client'
-import { cn } from '@/lib/utils'
+import { updateClientStageAction } from '@/app/actions/clients'
+import { CLIENT_STAGE_OPTIONS } from '@/lib/constants/labels'
 import { toast } from 'sonner'
+import { UserPlus } from 'lucide-react'
 import type { Client, ClientStage } from '@/types/client'
 
-/**
- * The ordered pipeline stages and their display labels. Order defines the
- * left-to-right column layout and the "move left / move right" arrow targets.
- */
-const STAGES: { value: ClientStage; label: string }[] = [
-  { value: 'lead', label: 'Lead' },
-  { value: 'contacted', label: 'Contacted' },
-  { value: 'showing', label: 'Showing' },
-  { value: 'negotiation', label: 'Negotiation' },
-  { value: 'closed', label: 'Closed' },
-  { value: 'lost', label: 'Lost' },
-]
-
-/**
- * Props for the PipelineBoard component.
- */
 interface PipelineBoardProps {
-  /** All clients for the realtor, loaded server-side. */
   initialClients: Client[]
 }
 
-/**
- * Interactive 6-column Kanban board.
- *
- * Each card exposes a stage <select> for a direct jump to any stage plus ◀/▶
- * buttons to nudge between adjacent stages ("click-to-move"). Every move updates
- * local state optimistically and writes `stage` back to Supabase; on failure the
- * change is rolled back and a toast is shown.
- *
- * @param props - PipelineBoardProps with the initial client list.
- * @returns The Kanban board JSX.
- */
 export default function PipelineBoard({ initialClients }: PipelineBoardProps) {
-  const supabase = createClient()
   const [clients, setClients] = useState<Client[]>(initialClients)
+  const [activeMobileStage, setActiveMobileStage] = useState<ClientStage>('lead')
 
-  /**
-   * Moves a client to a new stage, optimistically updating the UI and persisting
-   * to Supabase. Reverts on error.
-   */
   async function moveTo(client: Client, stage: ClientStage) {
     if (stage === client.stage) return
     const previous = client.stage
     setClients((prev) => prev.map((c) => (c.id === client.id ? { ...c, stage } : c)))
 
-    const { error } = await supabase
-      .from('clients')
-      .update({ stage })
-      .eq('id', client.id)
-
-    if (error) {
-      setClients((prev) => prev.map((c) => (c.id === client.id ? { ...c, stage: previous } : c)))
-      toast.error('Failed to move client')
+    const res = await updateClientStageAction(client.id, stage)
+    if (!res.ok) {
+      setClients((prev) =>
+        prev.map((c) => (c.id === client.id ? { ...c, stage: previous } : c))
+      )
+      toast.error(res.error)
       return
     }
-    toast.success(`${client.name} → ${STAGES.find((s) => s.value === stage)?.label}`)
+    const label = CLIENT_STAGE_OPTIONS.find((s) => s.value === stage)?.label ?? stage
+    toast.success(`${client.name} movido a "${label}"`)
   }
 
+  if (clients.length === 0) {
+    return (
+      <div className="rounded-2xl border border-hairline bg-surface p-8 text-center">
+        <p className="text-base font-medium text-ink">Todavía no tienes clientes</p>
+        <p className="mt-1 text-sm text-ink-subtle">
+          Cuando agregues clientes podrás ver aquí en qué etapa va cada uno.
+        </p>
+        <Link
+          href="/clients/new"
+          className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-ink px-5 text-sm font-medium text-white hover:bg-interaction"
+        >
+          <UserPlus className="h-4 w-4" />
+          Agregar primer cliente
+        </Link>
+      </div>
+    )
+  }
+
+  const mobileStageClients = clients.filter((c) => c.stage === activeMobileStage)
+
   return (
-    <div className="flex gap-4 overflow-x-auto pb-4">
-      {STAGES.map((stage, stageIndex) => {
-        const columnClients = clients.filter((c) => c.stage === stage.value)
-        return (
-          <div key={stage.value} className="flex-shrink-0 w-72">
-            <div className="flex items-center justify-between mb-3 px-1">
-              <span className="text-xs font-mono uppercase tracking-widest text-[#93939f]">
-                {stage.label}
-              </span>
-              <span className="text-xs font-mono text-[#93939f]">{columnClients.length}</span>
-            </div>
+    <>
+      {/* Mobile: clean stage pills + stacked cards (ZERO horizontal Kanban scroll) */}
+      <div className="space-y-4 md:hidden">
+        <div className="flex flex-wrap gap-1.5">
+          {CLIENT_STAGE_OPTIONS.map((stage) => {
+            const count = clients.filter((c) => c.stage === stage.value).length
+            const active = activeMobileStage === stage.value
+            return (
+              <button
+                key={stage.value}
+                type="button"
+                onClick={() => setActiveMobileStage(stage.value)}
+                className={`min-h-11 rounded-full border px-3.5 text-sm font-medium transition-colors ${
+                  active
+                    ? 'border-ink bg-ink text-white'
+                    : 'border-hairline bg-surface text-ink hover:bg-hairline-soft'
+                }`}
+              >
+                {stage.label} ({count})
+              </button>
+            )
+          })}
+        </div>
 
-            <div className="space-y-2 min-h-24 rounded-[18px] bg-[#f7f7f8] p-2">
-              {columnClients.length === 0 && (
-                <p className="text-center text-xs text-[#c4c4cc] py-6">No clients</p>
-              )}
-              {columnClients.map((client) => (
-                <div
-                  key={client.id}
-                  className="rounded-[14px] border border-[#e4e4e8] bg-white p-3 shadow-sm"
-                >
-                  <Link
-                    href={`/clients/${client.id}`}
-                    className="text-sm font-medium text-black hover:text-[#1863dc] transition-colors"
-                  >
-                    {client.name}
-                  </Link>
-                  {client.email && (
-                    <p className="text-xs text-[#93939f] mt-0.5 truncate">{client.email}</p>
-                  )}
-
-                  <div className="flex items-center gap-1 mt-3">
-                    <button
-                      type="button"
-                      aria-label="Move to previous stage"
-                      disabled={stageIndex === 0}
-                      onClick={() => moveTo(client, STAGES[stageIndex - 1].value)}
-                      className="h-7 w-7 rounded-md border border-[#e4e4e8] text-[#93939f] hover:text-black hover:bg-[#f2f2f2] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-                    >
-                      ◀
-                    </button>
-                    <select
-                      aria-label="Move client to stage"
-                      value={client.stage}
-                      onChange={(e) => moveTo(client, e.target.value as ClientStage)}
-                      className="flex-1 h-7 rounded-md border border-[#e4e4e8] bg-white px-2 text-xs text-[#4b4b55] focus:outline-none focus:ring-2 focus:ring-[#1863dc]/30"
-                    >
-                      {STAGES.map((s) => (
-                        <option key={s.value} value={s.value}>
-                          {s.label}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      aria-label="Move to next stage"
-                      disabled={stageIndex === STAGES.length - 1}
-                      onClick={() => moveTo(client, STAGES[stageIndex + 1].value)}
-                      className={cn(
-                        'h-7 w-7 rounded-md border border-[#e4e4e8] text-[#93939f] hover:text-black hover:bg-[#f2f2f2] disabled:opacity-30 disabled:cursor-not-allowed transition-colors'
-                      )}
-                    >
-                      ▶
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+        {mobileStageClients.length === 0 ? (
+          <div className="rounded-2xl border border-hairline bg-surface p-6 text-center text-sm text-ink-subtle">
+            No hay clientes en esta etapa.
           </div>
-        )
-      })}
-    </div>
+        ) : (
+          <div className="space-y-3">
+            {mobileStageClients.map((client) => (
+              <div
+                key={client.id}
+                className="rounded-2xl border border-hairline bg-surface p-4 space-y-3"
+              >
+                <Link
+                  href={`/clients/${client.id}`}
+                  className="block text-base font-medium text-ink hover:text-interaction"
+                >
+                  {client.name}
+                </Link>
+                {(client.phone || client.email) && (
+                  <p className="text-xs text-ink-subtle">
+                    {client.phone || client.email}
+                  </p>
+                )}
+                <div>
+                  <label className="sr-only" htmlFor={`mobile-stage-${client.id}`}>
+                    Mover etapa
+                  </label>
+                  <select
+                    id={`mobile-stage-${client.id}`}
+                    value={client.stage}
+                    onChange={(e) => moveTo(client, e.target.value as ClientStage)}
+                    className="min-h-11 w-full rounded-lg border border-input bg-surface px-3 text-base text-ink"
+                  >
+                    {CLIENT_STAGE_OPTIONS.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        Etapa: {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop: 6-column board */}
+      <div className="hidden md:flex gap-4 overflow-x-auto pb-4">
+        {CLIENT_STAGE_OPTIONS.map((stage, stageIndex) => {
+          const columnClients = clients.filter((c) => c.stage === stage.value)
+          return (
+            <div key={stage.value} className="w-72 shrink-0">
+              <div className="mb-3 flex items-center justify-between px-1">
+                <span className="text-xs font-mono uppercase tracking-wider text-ink-subtle">
+                  {stage.label}
+                </span>
+                <span className="text-xs font-mono text-ink-subtle">
+                  {columnClients.length}
+                </span>
+              </div>
+
+              <div className="min-h-28 space-y-2.5 rounded-2xl bg-hairline-soft p-2.5">
+                {columnClients.length === 0 && (
+                  <p className="py-6 text-center text-xs text-ink-subtle">
+                    Sin clientes
+                  </p>
+                )}
+                {columnClients.map((client) => (
+                  <div
+                    key={client.id}
+                    className="rounded-xl border border-hairline bg-surface p-3.5 shadow-xs"
+                  >
+                    <Link
+                      href={`/clients/${client.id}`}
+                      className="text-sm font-medium text-ink transition-colors hover:text-interaction"
+                    >
+                      {client.name}
+                    </Link>
+                    {(client.phone || client.email) && (
+                      <p className="mt-0.5 truncate text-xs text-ink-subtle">
+                        {client.phone || client.email}
+                      </p>
+                    )}
+
+                    <div className="mt-3 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        aria-label="Mover a etapa anterior"
+                        disabled={stageIndex === 0}
+                        onClick={() =>
+                          moveTo(client, CLIENT_STAGE_OPTIONS[stageIndex - 1].value)
+                        }
+                        className="h-9 w-9 rounded-md border border-hairline text-ink-subtle transition-colors hover:bg-hairline-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+                      >
+                        ◀
+                      </button>
+                      <select
+                        aria-label="Cambiar etapa"
+                        value={client.stage}
+                        onChange={(e) => moveTo(client, e.target.value as ClientStage)}
+                        className="h-9 flex-1 rounded-md border border-input bg-surface px-2 text-xs text-ink"
+                      >
+                        {CLIENT_STAGE_OPTIONS.map((s) => (
+                          <option key={s.value} value={s.value}>
+                            {s.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        aria-label="Mover a siguiente etapa"
+                        disabled={stageIndex === CLIENT_STAGE_OPTIONS.length - 1}
+                        onClick={() =>
+                          moveTo(client, CLIENT_STAGE_OPTIONS[stageIndex + 1].value)
+                        }
+                        className="h-9 w-9 rounded-md border border-hairline text-ink-subtle transition-colors hover:bg-hairline-soft hover:text-ink disabled:cursor-not-allowed disabled:opacity-30"
+                      >
+                        ▶
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </>
   )
 }

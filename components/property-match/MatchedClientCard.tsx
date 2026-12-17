@@ -1,83 +1,112 @@
 import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
-import { buttonVariants } from '@/components/ui/button'
+import {
+  buildPropertyMatchWhatsAppMessage,
+  getTelUrl,
+  getWhatsAppUrl,
+} from '@/lib/contact'
 import { cn } from '@/lib/utils'
-import { ArrowRight } from 'lucide-react'
-import type { MatchResult } from '@/types/propertyMatch'
+import { ArrowRight, MessageCircle, Phone } from 'lucide-react'
+import type { MatchResult, ParsedProperty } from '@/types/propertyMatch'
 
-/**
- * Match strength reads as a monochrome fill ladder (solid > tint > outline) rather
- * than a green/amber/grey traffic light. It matches the existing client badges, keeps
- * the palette to the cool neutrals DESIGN.md specifies, and stays legible to anyone
- * who cannot separate those three hues.
- */
 const scoreConfig = {
-  high: { label: 'High Match', className: 'bg-ink text-white' },
-  medium: { label: 'Good Match', className: 'bg-hairline-soft text-ink' },
-  low: { label: 'Possible Match', className: 'border border-hairline bg-surface text-ink-subtle' },
+  high: { label: 'Excelente opción', className: 'bg-ink text-white' },
+  medium: { label: 'Buena opción', className: 'bg-hairline-soft text-ink' },
+  low: {
+    label: 'Posible opción',
+    className: 'border border-hairline bg-surface text-ink-subtle',
+  },
 }
 
-/**
- * Props for the MatchedClientCard component.
- */
 interface MatchedClientCardProps {
-  /** The match result from Claude including score, explanation, and client identifiers. */
   match: MatchResult
-  /** 1-based position in the ranked results list, shown as a "#N" label. */
   rank: number
+  property?: ParsedProperty
 }
 
-/**
- * Card component displaying a single matched client from the property-match results.
- *
- * The color-coded badge (green/yellow/gray) reflects Claude's matchScore.
- * The explanation field is Claude's natural-language reasoning for the score.
- * A link navigates directly to the full client detail page.
- *
- * @param props - MatchedClientCardProps with the match data and rank position.
- * @returns The matched client card JSX.
- */
-export default function MatchedClientCard({ match, rank }: MatchedClientCardProps) {
+export default function MatchedClientCard({
+  match,
+  rank,
+  property,
+}: MatchedClientCardProps) {
   const { label, className } = scoreConfig[match.matchScore]
+  const suggestedMsg =
+    match.talkingPoint ||
+    (property
+      ? buildPropertyMatchWhatsAppMessage(match.clientName, property)
+      : `¡Hola ${match.clientName.split(' ')[0]}! Tengo una propiedad que te puede interesar.`)
+
+  const waUrl = getWhatsAppUrl(match.clientPhone, suggestedMsg)
+  const telUrl = getTelUrl(match.clientPhone)
 
   return (
-    <Card className="ring-hairline transition-shadow duration-200 ease-fluid hover:shadow-hairline">
-      <CardContent className="px-5 pb-1 pt-1">
+    <Card className="ring-hairline transition-shadow duration-200 hover:shadow-hairline">
+      <CardContent className="space-y-3 px-4 py-4 sm:px-5">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex min-w-0 items-start gap-3">
+          <div className="flex min-w-0 items-start gap-2.5">
             <span
               data-numeric
               aria-hidden
-              className="mt-0.5 w-5 shrink-0 font-mono text-xs text-ink-muted"
+              className="mt-0.5 w-5 shrink-0 font-mono text-xs text-ink-subtle"
             >
-              {rank}
+              #{rank}
             </span>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <p className="text-sm font-medium text-ink">{match.clientName}</p>
+                <Link
+                  href={`/clients/${match.clientId}`}
+                  className="text-base font-medium text-ink hover:underline"
+                >
+                  {match.clientName}
+                </Link>
                 <span
                   className={cn(
-                    'inline-flex items-center rounded-full px-2.5 py-0.5 font-mono text-xs uppercase tracking-wide',
+                    'inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium',
                     className
                   )}
                 >
                   {label}
                 </span>
               </div>
-              <p className="mt-2 text-xs leading-relaxed text-ink-subtle">
+              <p className="mt-1.5 text-sm leading-relaxed text-ink-soft">
                 {match.explanation}
               </p>
+              {match.talkingPoint && (
+                <p className="mt-1.5 rounded-lg bg-canvas px-2.5 py-1.5 text-xs text-ink-subtle">
+                  Sugerencia: {match.talkingPoint}
+                </p>
+              )}
             </div>
           </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-1">
+          {waUrl && (
+            <a
+              href={waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 text-sm font-medium text-emerald-900 hover:bg-emerald-100"
+            >
+              <MessageCircle className="h-4 w-4" />
+              WhatsApp
+            </a>
+          )}
+          {telUrl && (
+            <a
+              href={telUrl}
+              className="inline-flex min-h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-hairline bg-surface px-3.5 text-sm font-medium text-ink hover:bg-hairline-soft"
+            >
+              <Phone className="h-4 w-4" />
+              Llamar
+            </a>
+          )}
           <Link
             href={`/clients/${match.clientId}`}
-            aria-label={`Open ${match.clientName}`}
-            className={cn(
-              buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
-              'shrink-0 text-ink-muted transition-colors duration-150 hover:text-interaction'
-            )}
+            className="inline-flex min-h-11 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl border border-hairline bg-surface px-3.5 text-sm font-medium text-ink hover:bg-hairline-soft"
           >
-            <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} />
+            Ver cliente
+            <ArrowRight className="h-4 w-4" />
           </Link>
         </div>
       </CardContent>

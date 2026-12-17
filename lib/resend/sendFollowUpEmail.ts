@@ -1,26 +1,20 @@
-import { Resend } from 'resend'
+import {
+  escapeHtml,
+  getResendClient,
+  getResendFromEmail,
+  sanitizeEmailHeader,
+} from '@/lib/resend/sendClientEmail'
 
-// Escapes HTML so user-entered values (names, notes) can't inject markup into the email body.
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;')
-}
-
-interface FollowUpEmailParams {
+export interface FollowUpEmailParams {
   to: string
   realtorName: string
   clientName: string
   followUpDate: string
-  notes: string | null // null = omit the notes section
-  clientUrl: string // deep link, used as the CTA button href
+  notes: string | null
+  clientUrl: string
 }
 
-// Sends a follow-up reminder email via Resend. RESEND_FROM_EMAIL must be a verified
-// sender address/domain or the call fails with a 422. Throws on Resend errors.
+/** Sends a single follow-up reminder email to the realtor (never to the client). */
 export async function sendFollowUpEmail({
   to,
   realtorName,
@@ -29,33 +23,133 @@ export async function sendFollowUpEmail({
   notes,
   clientUrl,
 }: FollowUpEmailParams) {
-  const resend = new Resend(process.env.RESEND_API_KEY)
-  // Escape user-entered values before interpolating into the HTML body
-  // (client names and notes are free text -- without this they can inject markup)
+  const resend = getResendClient()
+  const from = getResendFromEmail()
+
   const safeRealtorName = escapeHtml(realtorName)
   const safeClientName = escapeHtml(clientName)
-  const safeNotes = notes ? escapeHtml(notes) : null
+  const safeDate = escapeHtml(followUpDate)
+  const safeNotes = notes ? escapeHtml(notes).replace(/\n/g, '<br />') : null
   const safeClientUrl = escapeHtml(clientUrl)
+
   const { error } = await resend.emails.send({
-    from: process.env.RESEND_FROM_EMAIL!,
-    to,
-    subject: `Follow-up reminder: ${clientName}`,
+    from,
+    to: sanitizeEmailHeader(to),
+    subject: sanitizeEmailHeader(`Recordatorio de seguimiento: ${clientName}`),
     html: `
-      <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 24px;">
-        <h2 style="color: #111827;">Follow-up Reminder</h2>
-        <p>Hi ${safeRealtorName},</p>
-        <p>You have a follow-up scheduled for <strong>${safeClientName}</strong> on <strong>${followUpDate}</strong>.</p>
-        ${safeNotes ? `<p><strong>Notes:</strong> ${safeNotes}</p>` : ''}
-        <p>
-          <a href="${safeClientUrl}" style="display: inline-block; background: #111827; color: white; padding: 10px 20px; border-radius: 6px; text-decoration: none;">
-            View Client
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #111827; line-height: 1.55;">
+        <h2 style="margin: 0 0 12px; color: #111827;">Recordatorio de seguimiento</h2>
+        <p style="margin: 0 0 12px;">Hola ${safeRealtorName},</p>
+        <p style="margin: 0 0 12px;">Tienes un seguimiento pendiente con <strong>${safeClientName}</strong> para el <strong>${safeDate}</strong>.</p>
+        ${safeNotes ? `<p style="margin: 0 0 16px;"><strong>Nota:</strong> ${safeNotes}</p>` : ''}
+        <p style="margin: 20px 0;">
+          <a href="${safeClientUrl}" style="display: inline-block; background: #111827; color: #ffffff; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: 500;">
+            Ver cliente
           </a>
         </p>
         <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
-        <p style="font-size: 12px; color: #6b7280;">Really CRM · Real Estate Client Manager</p>
+        <p style="font-size: 12px; color: #6b7280; margin: 0;">Really CRM · Este recordatorio se envía solo a tu correo.</p>
       </div>
     `,
   })
 
   if (error) throw new Error(error.message)
+}
+
+export interface DigestFollowUpItem {
+  clientName: string
+  scheduledDateLabel: string
+  isOverdue: boolean
+  notes: string | null
+  clientUrl: string
+}
+
+export interface DailyDigestParams {
+  to: string
+  realtorName: string
+  todayLabel: string
+  items: DigestFollowUpItem[]
+  appUrl: string
+}
+
+export function buildDailyDigestPayload(params: DailyDigestParams) {
+  const from = getResendFromEmail()
+  const safeRealtorName = escapeHtml(params.realtorName)
+  const safeToday = escapeHtml(params.todayLabel)
+  const safeFollowUpsUrl = escapeHtml(`${params.appUrl}/follow-ups`)
+
+  const rowsHtml = params.items
+    .map((item) => {
+      const badge = item.isOverdue
+        ? '<span style="display:inline-block;background:#fee2e2;color:#991b1b;font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600;">Atrasado</span>'
+        : '<span style="display:inline-block;background:#dbeafe;color:#1e40af;font-size:11px;padding:2px 8px;border-radius:999px;font-weight:600;">Hoy</span>'
+      const safeName = escapeHtml(item.clientName)
+      const safeDate = escapeHtml(item.scheduledDateLabel)
+      const safeNote = item.notes ? escapeHtml(item.notes).replace(/\n/g, '<br />') : ''
+      const safeLink = escapeHtml(item.clientUrl)
+
+      return `
+        <div style="border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px; margin-bottom: 10px;">
+          <div style="margin-bottom: 6px;">
+            ${badge}
+            <strong style="margin-left: 8px; color: #111827;">${safeName}</strong>
+            <span style="color: #6b7280; font-size: 13px;"> · ${safeDate}</span>
+          </div>
+          ${safeNote ? `<p style="margin: 6px 0 10px; color: #374151; font-size: 14px;">${safeNote}</p>` : ''}
+          <a href="${safeLink}" style="color: #1863dc; font-size: 13px; text-decoration: none; font-weight: 500;">Abrir cliente &rarr;</a>
+        </div>
+      `
+    })
+    .join('')
+
+  return {
+    from,
+    to: sanitizeEmailHeader(params.to),
+    subject: sanitizeEmailHeader(
+      `Tus seguimientos de hoy (${params.items.length}) — ${params.todayLabel}`
+    ),
+    html: `
+      <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #111827; line-height: 1.5;">
+        <h2 style="margin: 0 0 6px; color: #111827;">Buenos días, ${safeRealtorName}</h2>
+        <p style="margin: 0 0 20px; color: #4b5563; font-size: 14px;">
+          Resumen de tus ${params.items.length} seguimiento${params.items.length === 1 ? '' : 's'} pendiente${params.items.length === 1 ? '' : 's'} al ${safeToday}:
+        </p>
+        ${rowsHtml}
+        <p style="margin: 22px 0;">
+          <a href="${safeFollowUpsUrl}" style="display: inline-block; background: #111827; color: #ffffff; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: 500;">
+            Ver todos mis seguimientos
+          </a>
+        </p>
+        <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
+        <p style="font-size: 12px; color: #6b7280; margin: 0;">
+          Really CRM · Puedes desactivar este resumen diario en cualquier momento desde Mi Perfil.
+        </p>
+      </div>
+    `,
+  }
+}
+
+/** Sends grouped daily digest emails in batches via Resend. */
+export async function sendDailyDigestsBatch(digests: DailyDigestParams[]) {
+  if (digests.length === 0) return { succeededIndices: [] as number[], failedIndices: [] as number[] }
+  const resend = getResendClient()
+  const succeededIndices: number[] = []
+  const failedIndices: number[] = []
+
+  for (let offset = 0; offset < digests.length; offset += 100) {
+    const chunk = digests.slice(offset, offset + 100)
+    const payloads = chunk.map(buildDailyDigestPayload)
+    try {
+      const { data, error } = await resend.batch.send(payloads)
+      if (error || !data) {
+        chunk.forEach((_, idx) => failedIndices.push(offset + idx))
+      } else {
+        chunk.forEach((_, idx) => succeededIndices.push(offset + idx))
+      }
+    } catch {
+      chunk.forEach((_, idx) => failedIndices.push(offset + idx))
+    }
+  }
+
+  return { succeededIndices, failedIndices }
 }
