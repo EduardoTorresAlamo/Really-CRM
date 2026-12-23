@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  PR_LOCATIONS,
   buildBuyerPoolHash,
   buildPropertyHash,
   enrichMatchesWithClaude,
   matchClientsToProperty,
   parsePropertyText,
 } from '@/lib/claude/propertyMatch'
+import { extractPropertyPasteInput } from '@/lib/propertyPaste'
 import type { Client } from '@/types/client'
 
 function makeBuyer(overrides: Partial<Client>): Client {
@@ -55,6 +57,70 @@ describe('Property parser & deterministic matching', () => {
     expect(parsed.price).toBe(285_000)
     expect(parsed.location).toBe('Isla Verde')
     expect(parsed.propertyType).toBe('apartment')
+    expect(parsed.bedrooms).toBe(2)
+    expect(parsed.bathrooms).toBe(2)
+  })
+
+  it('avoids false positives on single-letter units like b/h before bonita or hermosa', () => {
+    const bonita = parsePropertyText(
+      'Casa $250,000 bonita en Guaynabo, 3 cuartos, 2 baños'
+    )
+    expect(bonita.price).toBe(250_000)
+    expect(bonita.location).toBe('Guaynabo')
+    expect(bonita.bedrooms).toBe(3)
+    expect(bonita.bathrooms).toBe(2)
+
+    const hermosa = parsePropertyText(
+      'Casa $310,000 hermosa vista en San Juan, 3 cuartos, 2 baños'
+    )
+    expect(hermosa.price).toBe(310_000)
+    expect(hermosa.location).toBe('San Juan')
+    expect(hermosa.bedrooms).toBe(3)
+    expect(hermosa.bathrooms).toBe(2)
+
+    const bonitaNoCounts = parsePropertyText('Casa $250,000 bonita en Guaynabo')
+    expect(bonitaNoCounts.bedrooms).toBeNull()
+    expect(bonitaNoCounts.bathrooms).toBeNull()
+
+    const hermosaNoCounts = parsePropertyText('Casa $310,000 hermosa vista en San Juan')
+    expect(hermosaNoCounts.bedrooms).toBeNull()
+    expect(hermosaNoCounts.bathrooms).toBeNull()
+
+    const dorado = parsePropertyText('Casa en Dorado 3 habitaciones y 2.5 bathrooms')
+    expect(dorado.location).toBe('Dorado')
+    expect(dorado.bedrooms).toBe(3)
+    expect(dorado.bathrooms).toBe(2.5)
+  })
+
+  it('contains no duplicate PR_LOCATIONS entries', () => {
+    expect(new Set(PR_LOCATIONS).size).toBe(PR_LOCATIONS.length)
+  })
+
+  it('splits mixed URL and text pastes cleanly', () => {
+    expect(extractPropertyPasteInput('')).toEqual({})
+    expect(extractPropertyPasteInput('   ')).toEqual({})
+    expect(extractPropertyPasteInput('https://clasificadosonline.com/listing/123')).toEqual({
+      url: 'https://clasificadosonline.com/listing/123',
+    })
+    expect(extractPropertyPasteInput('Casa en Guaynabo $310,000, 3 cuartos, 2 baños')).toEqual({
+      text: 'Casa en Guaynabo $310,000, 3 cuartos, 2 baños',
+    })
+    expect(
+      extractPropertyPasteInput(
+        'https://clasificadosonline.com/listing/123 Casa en Guaynabo $310,000, 3 cuartos, 2 baños'
+      )
+    ).toEqual({
+      url: 'https://clasificadosonline.com/listing/123',
+      text: 'Casa en Guaynabo $310,000, 3 cuartos, 2 baños',
+    })
+    expect(
+      extractPropertyPasteInput(
+        'Mira esta casa en Dorado $420,000 https://example.com/prop/99.'
+      )
+    ).toEqual({
+      url: 'https://example.com/prop/99',
+      text: 'Mira esta casa en Dorado $420,000',
+    })
   })
 
   it('ranks matching buyers in Spanish PR and filters mismatches', async () => {

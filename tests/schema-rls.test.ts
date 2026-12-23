@@ -73,4 +73,29 @@ describe('Database schema & multi-realtor RLS isolation', () => {
     expect(schemaSql).not.toContain('create policy "Public avatar read"')
     expect(migrationSql.toLowerCase()).toContain('drop policy if exists "public avatar read"')
   })
+
+  it('uses column-scoped ON DELETE SET NULL (seller_client_id) on fk_properties_seller_client', () => {
+    for (const sql of [schemaSql, migrationSql]) {
+      const normalized = sql.toLowerCase().replace(/\s+/g, ' ')
+      const fkMatches = normalized.match(
+        /constraint fk_properties_seller_client foreign key \(seller_client_id, realtor_id\) references (?:public\.)?clients\(id, realtor_id\) on delete set null(?:\s*\([^)]+\))?/g
+      )
+      expect(fkMatches).not.toBeNull()
+      expect(fkMatches!.length).toBeGreaterThanOrEqual(1)
+      for (const clause of fkMatches!) {
+        expect(clause).toContain('on delete set null (seller_client_id)')
+      }
+    }
+  })
+
+  it('restricts check_rate_limit execution strictly to service_role', () => {
+    for (const sql of [schemaSql, migrationSql]) {
+      const lower = sql.toLowerCase()
+      expect(lower).toContain('revoke all on function public.check_rate_limit(text, integer, integer) from public;')
+      expect(lower).toContain('revoke all on function public.check_rate_limit(text, integer, integer) from anon, authenticated;')
+      expect(lower).toContain('grant execute on function public.check_rate_limit(text, integer, integer) to service_role;')
+      expect(lower).not.toMatch(/grant execute on function public\.check_rate_limit[^;]*authenticated/)
+      expect(lower).toContain("raise exception 'invalid rate limit arguments'")
+    }
+  })
 })
