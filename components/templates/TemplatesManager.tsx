@@ -1,27 +1,26 @@
 'use client'
 
 import { useState } from 'react'
-import { createClient } from '@/lib/supabase/client'
+import {
+  createTemplateAction,
+  deleteTemplateAction,
+  updateTemplateAction,
+} from '@/app/actions/templates'
 import { PREDEFINED_TEMPLATES } from '@/lib/email/templates'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
+import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Plus, Pencil, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
 import type { EmailTemplate } from '@/types/emailTemplate'
 
-/**
- * Props for the TemplatesManager component.
- */
 interface TemplatesManagerProps {
-  /** Custom templates loaded server-side for this realtor. */
   initialTemplates: EmailTemplate[]
-  /** The authenticated realtor's id, stored as realtor_id on inserts. */
-  realtorId: string
+  realtorId?: string
 }
 
-/** Local form state for the create/edit template editor. */
 interface Draft {
   id: string | null
   name: string
@@ -31,167 +30,263 @@ interface Draft {
 
 const EMPTY_DRAFT: Draft = { id: null, name: '', subject: '', body: '' }
 
-/**
- * Manages email templates: shows the read-only predefined set and full CRUD over
- * the realtor's custom templates (persisted to the `email_templates` table).
- *
- * Placeholders `{{clientName}}` and `{{propertyAddress}}` are documented inline so
- * authors know which tokens the send flow will substitute.
- *
- * @param props - TemplatesManagerProps with initial custom templates and realtor id.
- * @returns The templates management UI.
- */
-export default function TemplatesManager({ initialTemplates, realtorId }: TemplatesManagerProps) {
-  const supabase = createClient()
+export default function TemplatesManager({
+  initialTemplates,
+}: TemplatesManagerProps) {
   const [templates, setTemplates] = useState<EmailTemplate[]>(initialTemplates)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [saving, setSaving] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<EmailTemplate | null>(null)
+  const [deleting, setDeleting] = useState(false)
+
+  function appendPlaceholder(token: string) {
+    if (!draft) return
+    const spacer = draft.body && !draft.body.endsWith(' ') && !draft.body.endsWith('\n') ? ' ' : ''
+    setDraft({ ...draft, body: `${draft.body}${spacer}${token}` })
+  }
 
   async function handleSave() {
     if (!draft) return
     if (!draft.name.trim() || !draft.subject.trim() || !draft.body.trim()) {
-      toast.error('Name, subject, and body are required')
+      toast.error('Completa el nombre, el asunto y el texto del mensaje.')
       return
     }
     setSaving(true)
 
     if (draft.id) {
-      const { data, error } = await supabase
-        .from('email_templates')
-        .update({ name: draft.name, subject: draft.subject, body: draft.body })
-        .eq('id', draft.id)
-        .select()
-        .single()
+      const res = await updateTemplateAction(draft.id, {
+        name: draft.name,
+        subject: draft.subject,
+        body: draft.body,
+      })
       setSaving(false)
-      if (error || !data) { toast.error('Failed to update template'); return }
-      setTemplates((prev) => prev.map((t) => (t.id === draft.id ? (data as EmailTemplate) : t)))
+      if (!res.ok) {
+        toast.error(res.error)
+        return
+      }
+      setTemplates((prev) =>
+        prev.map((t) =>
+          t.id === draft.id
+            ? {
+                ...t,
+                name: draft.name.trim(),
+                subject: draft.subject.trim(),
+                body: draft.body.trim(),
+              }
+            : t
+        )
+      )
     } else {
-      const { data, error } = await supabase
-        .from('email_templates')
-        .insert({ realtor_id: realtorId, name: draft.name, subject: draft.subject, body: draft.body })
-        .select()
-        .single()
+      const res = await createTemplateAction({
+        name: draft.name,
+        subject: draft.subject,
+        body: draft.body,
+      })
       setSaving(false)
-      if (error || !data) { toast.error('Failed to create template'); return }
-      setTemplates((prev) => [...prev, data as EmailTemplate])
+      if (!res.ok || !res.id) {
+        toast.error(res.ok ? 'No se pudo crear el mensaje.' : res.error)
+        return
+      }
+      setTemplates((prev) => [
+        ...prev,
+        {
+          id: res.id!,
+          realtor_id: '',
+          name: draft.name.trim(),
+          subject: draft.subject.trim(),
+          body: draft.body.trim(),
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        },
+      ])
     }
-    toast.success('Template saved')
+
+    toast.success('Mensaje guardado')
     setDraft(null)
   }
 
-  async function handleDelete(id: string) {
-    const { error } = await supabase.from('email_templates').delete().eq('id', id)
-    if (error) { toast.error('Failed to delete template'); return }
-    setTemplates((prev) => prev.filter((t) => t.id !== id))
-    toast.success('Template deleted')
+  async function handleConfirmDelete() {
+    if (!deleteTarget) return
+    setDeleting(true)
+    const res = await deleteTemplateAction(deleteTarget.id)
+    setDeleting(false)
+    if (!res.ok) {
+      toast.error(res.error)
+      return
+    }
+    setTemplates((prev) => prev.filter((t) => t.id !== deleteTarget.id))
+    setDeleteTarget(null)
+    toast.success('Mensaje eliminado')
   }
 
   return (
     <div className="space-y-8">
-      {/* Editor */}
       {draft ? (
-        <div className="space-y-4 rounded-[18px] border border-[#d9d9dd] bg-white p-6">
-          <h2 className="text-sm font-mono uppercase tracking-widest text-[#93939f]">
-            {draft.id ? 'Edit template' : 'New template'}
+        <div className="space-y-4 rounded-2xl border border-hairline bg-surface p-5">
+          <h2 className="text-base font-medium text-ink">
+            {draft.id ? 'Editar mensaje guardado' : 'Crear mensaje guardado'}
           </h2>
-          <div className="space-y-2">
-            <Label>Name</Label>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="tpl-name">Nombre corto *</Label>
             <Input
+              id="tpl-name"
               value={draft.name}
               onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              placeholder="e.g. Weekly Check-in"
+              placeholder="Ej. Invitación a casa abierta"
             />
           </div>
-          <div className="space-y-2">
-            <Label>Subject</Label>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="tpl-subject">Asunto del correo *</Label>
             <Input
+              id="tpl-subject"
               value={draft.subject}
               onChange={(e) => setDraft({ ...draft, subject: e.target.value })}
-              placeholder="Subject line — {{clientName}} / {{propertyAddress}} allowed"
+              placeholder="Ej. Nueva propiedad disponible para ti"
             />
           </div>
+
           <div className="space-y-2">
-            <Label>Body</Label>
+            <Label htmlFor="tpl-body">Texto del mensaje *</Label>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => appendPlaceholder('{{clientName}}')}
+              >
+                + Insertar nombre del cliente
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => appendPlaceholder('{{propertyAddress}}')}
+              >
+                + Insertar dirección de propiedad
+              </Button>
+            </div>
             <Textarea
-              rows={8}
+              id="tpl-body"
+              rows={7}
               value={draft.body}
               onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-              placeholder="Use {{clientName}} and {{propertyAddress}} where you want them substituted."
+              placeholder="Escribe el saludo y el cuerpo del mensaje…"
             />
-            <p className="text-xs text-[#93939f]">
-              Placeholders: <code className="font-mono">{'{{clientName}}'}</code> and{' '}
-              <code className="font-mono">{'{{propertyAddress}}'}</code>
-            </p>
           </div>
-          <div className="flex gap-2">
-            <Button size="sm" onClick={handleSave} disabled={saving}>
-              {saving ? 'Saving…' : 'Save'}
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setDraft(null)}
+              disabled={saving}
+            >
+              Cancelar
             </Button>
-            <Button size="sm" variant="outline" onClick={() => setDraft(null)} disabled={saving}>
-              Cancel
+            <Button type="button" onClick={handleSave} disabled={saving}>
+              {saving ? 'Guardando…' : 'Guardar mensaje'}
             </Button>
           </div>
         </div>
       ) : (
-        <Button onClick={() => setDraft(EMPTY_DRAFT)}>
-          <Plus className="w-4 h-4 mr-2" />
-          New Template
+        <Button size="lg" onClick={() => setDraft(EMPTY_DRAFT)}>
+          <Plus className="h-4 w-4" />
+          Nuevo mensaje guardado
         </Button>
       )}
 
-      {/* Custom templates */}
       <section className="space-y-3">
-        <h2 className="text-xs font-mono uppercase tracking-widest text-[#93939f]">My Templates</h2>
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-subtle">
+          Mis mensajes ({templates.length})
+        </h2>
         {templates.length === 0 ? (
-          <p className="text-sm text-[#93939f]">No custom templates yet.</p>
+          <p className="text-sm text-ink-subtle">
+            Aún no has creado mensajes propios. Puedes usar los predefinidos de abajo o crear uno nuevo.
+          </p>
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
             {templates.map((t) => (
-              <div key={t.id} className="rounded-[14px] border border-[#d9d9dd] bg-white p-4">
+              <div
+                key={t.id}
+                className="rounded-2xl border border-hairline bg-surface p-4"
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-black truncate">{t.name}</p>
-                    <p className="text-xs text-[#93939f] truncate mt-0.5">{t.subject}</p>
+                    <p className="truncate text-sm font-medium text-ink">{t.name}</p>
+                    <p className="mt-0.5 truncate text-xs text-ink-subtle">
+                      {t.subject}
+                    </p>
                   </div>
-                  <div className="flex gap-1 shrink-0">
-                    <button
+                  <div className="flex shrink-0 gap-1">
+                    <Button
                       type="button"
-                      aria-label="Edit template"
-                      onClick={() => setDraft({ id: t.id, name: t.name, subject: t.subject, body: t.body })}
-                      className="h-8 w-8 grid place-items-center rounded-md text-[#93939f] hover:text-black hover:bg-[#f2f2f2] transition-colors"
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`Editar ${t.name}`}
+                      onClick={() =>
+                        setDraft({
+                          id: t.id,
+                          name: t.name,
+                          subject: t.subject,
+                          body: t.body,
+                        })
+                      }
                     >
-                      <Pencil className="w-4 h-4" />
-                    </button>
-                    <button
+                      <Pencil className="h-4 w-4" />
+                    </Button>
+                    <Button
                       type="button"
-                      aria-label="Delete template"
-                      onClick={() => handleDelete(t.id)}
-                      className="h-8 w-8 grid place-items-center rounded-md text-[#93939f] hover:text-red-600 hover:bg-red-50 transition-colors"
+                      size="icon"
+                      variant="ghost"
+                      aria-label={`Eliminar ${t.name}`}
+                      className="text-destructive hover:text-destructive"
+                      onClick={() => setDeleteTarget(t)}
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
                   </div>
                 </div>
-                <p className="text-xs text-[#93939f] mt-2 line-clamp-3 whitespace-pre-line">{t.body}</p>
+                <p className="mt-2 line-clamp-3 whitespace-pre-line text-xs text-ink-subtle">
+                  {t.body}
+                </p>
               </div>
             ))}
           </div>
         )}
       </section>
 
-      {/* Predefined templates (read-only) */}
       <section className="space-y-3">
-        <h2 className="text-xs font-mono uppercase tracking-widest text-[#93939f]">Predefined</h2>
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-ink-subtle">
+          Mensajes incluidos listos para usar
+        </h2>
         <div className="grid gap-3 sm:grid-cols-2">
           {PREDEFINED_TEMPLATES.map((t) => (
-            <div key={t.id} className="rounded-[14px] border border-[#e4e4e8] bg-[#fafafa] p-4">
-              <p className="text-sm font-medium text-black">{t.name}</p>
-              <p className="text-xs text-[#93939f] truncate mt-0.5">{t.subject}</p>
-              <p className="text-xs text-[#93939f] mt-2 line-clamp-3 whitespace-pre-line">{t.body}</p>
+            <div
+              key={t.id}
+              className="rounded-2xl border border-hairline bg-canvas p-4"
+            >
+              <p className="text-sm font-medium text-ink">{t.name}</p>
+              <p className="mt-0.5 truncate text-xs text-ink-subtle">{t.subject}</p>
+              <p className="mt-2 line-clamp-3 whitespace-pre-line text-xs text-ink-subtle">
+                {t.body}
+              </p>
             </div>
           ))}
         </div>
       </section>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        title={`¿Eliminar "${deleteTarget?.name}"?`}
+        description="Este mensaje guardado se borrará de tu lista."
+        confirmLabel="Sí, eliminar"
+        destructive
+        loading={deleting}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   )
 }

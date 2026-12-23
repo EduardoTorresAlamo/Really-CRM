@@ -1,36 +1,28 @@
 import { redirect } from 'next/navigation'
-import { createClient } from '@/lib/supabase/server'
+import { getCurrentProfile, getCurrentUser } from '@/lib/supabase/auth'
 import ProfileForm from '@/components/profile/ProfileForm'
-import type { Profile } from '@/types/profile'
 
-/**
- * Profile page -- allows the realtor to view and update their personal profile.
- *
- * Fetches the profile row keyed by the Supabase auth user ID. Profile may be null
- * if the realtor has never saved their profile (first login). ProfileForm handles
- * both create (upsert) and update via the same submission handler.
- *
- * @returns The profile page JSX.
- */
+export const dynamic = 'force-dynamic'
+
 export default async function ProfilePage() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getCurrentUser()
   if (!user) redirect('/login')
 
-  // profiles.id is a foreign key referencing auth.users.id
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('*')
-    .eq('id', user.id)
-    .single()
+  const profile = await getCurrentProfile()
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Profile</h1>
-        <p className="text-sm text-muted-foreground">Manage your realtor profile</p>
+        <h1 className="text-2xl font-normal text-ink sm:text-[2rem]">Mi perfil y ajustes</h1>
+        <p className="mt-1 text-sm text-ink-subtle">
+          Tus datos de contacto y preferencias de recordatorios
+        </p>
       </div>
-      <ProfileForm profile={profile as Profile | null} userId={user.id} />
+      <ProfileForm
+        profile={profile}
+        userId={user.id}
+        authEmail={user.email ?? profile?.email ?? ''}
+      />
     </div>
   )
 }

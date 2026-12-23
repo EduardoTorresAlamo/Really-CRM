@@ -1,21 +1,16 @@
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { getCurrentUser } from '@/lib/supabase/auth'
 import TemplatesManager from '@/components/templates/TemplatesManager'
 import type { EmailTemplate } from '@/types/emailTemplate'
 
-/**
- * Email templates page.
- *
- * Loads the realtor's custom templates server-side (RLS-scoped) and hands them to
- * the interactive manager, which also renders the code-defined predefined set.
- *
- * @returns The templates page JSX.
- */
+export const dynamic = 'force-dynamic'
+
 export default async function TemplatesPage() {
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const user = await getCurrentUser()
   if (!user) redirect('/login')
 
+  const supabase = await createClient()
   const { data: templates } = await supabase
     .from('email_templates')
     .select('*')
@@ -25,9 +20,9 @@ export default async function TemplatesPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-3xl font-bold tracking-tight text-black">Email Templates</h1>
-        <p className="text-xs text-[#93939f] mt-1 uppercase tracking-widest font-mono">
-          Reusable emails with {'{{clientName}}'} and {'{{propertyAddress}}'} placeholders
+        <h1 className="text-2xl font-normal text-ink sm:text-[2rem]">Mensajes guardados</h1>
+        <p className="mt-1 text-sm text-ink-subtle">
+          Correos listos para personalizar con el nombre del cliente o la dirección.
         </p>
       </div>
 

@@ -1,90 +1,91 @@
 import type { PickableTemplate } from '@/types/emailTemplate'
 
-/**
- * Supported placeholder tokens. Any `{{token}}` in a template subject or body
- * that matches one of these keys is replaced by applyTemplate(); unknown tokens
- * are left untouched so authors can spot typos.
- */
 export interface TemplateVars {
   clientName?: string | null
   propertyAddress?: string | null
 }
 
 /**
- * Predefined templates shipped with the app. They are not stored in the database —
- * they are always available in every picker alongside the realtor's custom templates.
- * ids are namespaced with "predefined:" so they never collide with DB uuids.
+ * Plantillas predefinidas en español natural de Puerto Rico.
+ * Usan prefijo "predefined:" para distinguirse de las plantillas personalizadas.
  */
 export const PREDEFINED_TEMPLATES: PickableTemplate[] = [
   {
     id: 'predefined:open-house',
-    name: 'Open House',
+    name: 'Casa abierta (Open House)',
     predefined: true,
-    subject: 'Open House this weekend — {{propertyAddress}}',
+    subject: 'Casa abierta este fin de semana — {{propertyAddress}}',
     body:
-      'Hi {{clientName}},\n\n' +
-      "I'm hosting an open house at {{propertyAddress}} this weekend and thought of you. " +
-      "It's a great match for what you're looking for.\n\n" +
-      "Let me know if you'd like the exact time and address — I'd be happy to walk you through it.\n\n" +
-      'Best,',
+      'Hola {{clientName}},\n\n' +
+      'Este fin de semana tendré una casa abierta en {{propertyAddress}} y pensé enseguida en ti porque va muy bien con lo que estás buscando.\n\n' +
+      'Déjame saber si te gustaría pasar a verla y te envío el horario y la ubicación exacta.\n\n' +
+      'Un saludo cordial,',
   },
   {
     id: 'predefined:new-listing',
-    name: 'New Listing',
+    name: 'Propiedad nueva',
     predefined: true,
-    subject: 'New listing you might love — {{propertyAddress}}',
+    subject: 'Nueva propiedad disponible — {{propertyAddress}}',
     body:
-      'Hi {{clientName}},\n\n' +
-      'A new property just hit the market at {{propertyAddress}} and it lines up well with your criteria. ' +
-      'These tend to move quickly.\n\n' +
-      'Want me to send over the full details or schedule a showing?\n\n' +
-      'Best,',
+      'Hola {{clientName}},\n\n' +
+      'Acaba de salir al mercado una propiedad en {{propertyAddress}} que encaja muy bien con tus preferencias.\n\n' +
+      'Si quieres ver fotos, detalles completos o coordinar una visita antes de que reciba ofertas, escríbeme o llámame cuando gustes.\n\n' +
+      'Saludos,',
   },
   {
-    id: 'predefined:market-update',
-    name: 'Market Update',
+    id: 'predefined:check-in',
+    name: 'Seguimiento amigable',
     predefined: true,
-    subject: 'Your local market update',
+    subject: '¿Cómo sigue tu búsqueda de propiedad?',
     body:
-      'Hi {{clientName}},\n\n' +
-      "Here's a quick update on the market in your area. Inventory and pricing have shifted recently, " +
-      'and I wanted to make sure you have the latest picture as you plan your next move.\n\n' +
-      'Happy to put together a personalized snapshot whenever you like.\n\n' +
-      'Best,',
+      'Hola {{clientName}},\n\n' +
+      'Te escribo para saludarte y saber cómo vas con tus planes. Han salido varias opciones nuevas en tu zona de interés y me encantaría ayudarte a revisarlas.\n\n' +
+      'Avísame cuando tengas un ratito para conversar o ver propiedades esta semana.\n\n' +
+      'Un abrazo,',
   },
   {
     id: 'predefined:birthday',
-    name: 'Birthday',
+    name: 'Feliz cumpleaños',
     predefined: true,
-    subject: 'Happy Birthday, {{clientName}}!',
+    subject: '¡Feliz cumpleaños, {{clientName}}!',
     body:
-      'Hi {{clientName}},\n\n' +
-      'Just a quick note to wish you a very happy birthday! I hope your year ahead is a great one.\n\n' +
-      "If there's ever anything I can help with on the real estate side, you know where to find me.\n\n" +
-      'Warm wishes,',
+      'Hola {{clientName}},\n\n' +
+      'Paso por aquí rapidito para desearte un muy feliz cumpleaños y un año lleno de salud y alegrías.\n\n' +
+      'Como siempre, aquí estoy a la orden para lo que necesites en bienes raíces.\n\n' +
+      'Con cariño,',
   },
   {
     id: 'predefined:just-sold',
-    name: 'Just Sold',
+    name: 'Propiedad vendida en la zona',
     predefined: true,
-    subject: 'Just sold near you — {{propertyAddress}}',
+    subject: 'Se vendió una propiedad cerca — {{propertyAddress}}',
     body:
-      'Hi {{clientName}},\n\n' +
-      'I just closed a sale at {{propertyAddress}}. Homes in the area are seeing strong interest, ' +
-      "which is great news if you've been thinking about your own plans.\n\n" +
-      "If you're curious what your property could sell for today, I'd be glad to run the numbers.\n\n" +
-      'Best,',
+      'Hola {{clientName}},\n\n' +
+      'Acabo de cerrar una venta en {{propertyAddress}}. El movimiento en el área está muy activo, lo cual es una excelente señal si estás pensando en vender o comprar pronto.\n\n' +
+      'Si deseas que revisemos números o el valor actual de tu propiedad sin compromiso, estoy a tu disposición.\n\n' +
+      'Saludos cordiales,',
   },
 ]
 
-// Replaces {{clientName}}/{{propertyAddress}} tokens (whitespace inside braces tolerated).
-// Missing values fall back to a neutral placeholder so a partial email never reads "Hi ,".
+/** Returns true when a subject or body still references {{propertyAddress}}. */
+export function usesPropertyAddressToken(text: string): boolean {
+  return /\{\{\s*propertyAddress\s*\}\}/i.test(text)
+}
+
+/**
+ * Replaces {{clientName}} and {{propertyAddress}} placeholders safely.
+ * Never silently substitutes {{propertyAddress}} with generic English text like "the property":
+ * when propertyAddress is empty, leaves {{propertyAddress}} intact so UI/API validation catches it.
+ */
 export function applyTemplate(text: string, vars: TemplateVars): string {
-  const map: Record<string, string> = {
-    clientName: vars.clientName?.trim() || 'there',
-    propertyAddress: vars.propertyAddress?.trim() || 'the property',
-  }
-  return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, key: string) =>
-    key in map ? map[key] : match
-  )
+  const clientName = vars.clientName?.trim() || 'estimado(a) cliente'
+  const propertyAddress = vars.propertyAddress?.trim()
+
+  return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (match, key: string) => {
+    if (key === 'clientName') return clientName
+    if (key === 'propertyAddress') {
+      return propertyAddress ? propertyAddress : match
+    }
+    return match
+  })
 }
