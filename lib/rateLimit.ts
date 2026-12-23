@@ -1,7 +1,13 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { createServiceRoleClient } from '@/lib/supabase/service'
 
 // In-memory rate limiter with expired-entry cleanup (used as fallback or for unauthenticated routes).
 const store = new Map<string, { count: number; resetAt: number }>()
+
+/** Clears the in-memory fallback store (for isolated unit tests). */
+export function resetRateLimitStore(): void {
+  store.clear()
+}
 
 function pruneExpired(now: number) {
   if (store.size < 250) return
@@ -25,27 +31,30 @@ export function isRateLimited(key: string, limit: number, windowMs: number): boo
 }
 
 /**
- * Persistent cross-Lambda rate limiter backed by Postgres RPC `check_rate_limit`.
- * Falls back transparently to the in-memory limiter if the RPC is unavailable (e.g. unit tests
- * or before the SQL migration is applied).
+ * Persistent cross-Lambda rate limiter backed by the `service_role`-only Postgres RPC
+ * `check_rate_limit`. Falls back transparently to the in-memory limiter if the service-role
+ * client or RPC is unavailable (e.g. unit tests or before the SQL migration is applied).
  */
 export async function checkPersistentRateLimit(
-  supabase: SupabaseClient,
   key: string,
   limit: number,
-  windowSeconds: number
+  windowSeconds: number,
+  serviceClient?: SupabaseClient | null
 ): Promise<boolean> {
-  try {
-    const { data, error } = await supabase.rpc('check_rate_limit', {
-      p_key: key,
-      p_limit: limit,
-      p_window_seconds: windowSeconds,
-    })
-    if (!error && typeof data === 'boolean') {
-      return !data // RPC returns true when allowed; we return true when limited
+  const client = serviceClient !== undefined ? serviceClient : createServiceRoleClient()
+  if (client) {
+    try {
+      const { data, error } = await client.rpc('check_rate_limit', {
+        p_key: key,
+        p_limit: limit,
+        p_window_seconds: windowSeconds,
+      })
+      if (!error && typeof data === 'boolean') {
+        return !data // RPC returns true when allowed; we return true when limited
+      }
+    } catch {
+      // Fall back to in-memory limiter when RPC is unavailable
     }
-  } catch {
-    // Fall back to in-memory limiter when RPC is unavailable
   }
   return isRateLimited(key, limit, windowSeconds * 1000)
 }

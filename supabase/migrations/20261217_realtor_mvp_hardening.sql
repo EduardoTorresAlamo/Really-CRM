@@ -322,8 +322,24 @@ CREATE TABLE IF NOT EXISTS public.properties (
   constraint fk_properties_seller_client
     foreign key (seller_client_id, realtor_id)
     references public.clients(id, realtor_id)
-    on delete set null
+    on delete set null (seller_client_id)
 );
+
+-- Ensure existing databases replace any older composite FK missing the column list
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint WHERE conname = 'fk_properties_seller_client'
+  ) THEN
+    ALTER TABLE public.properties DROP CONSTRAINT fk_properties_seller_client;
+  END IF;
+
+  ALTER TABLE public.properties
+    ADD CONSTRAINT fk_properties_seller_client
+    FOREIGN KEY (seller_client_id, realtor_id)
+    REFERENCES public.clients(id, realtor_id)
+    ON DELETE SET NULL (seller_client_id);
+END $$;
 
 ALTER TABLE public.properties ENABLE ROW LEVEL SECURITY;
 
@@ -443,6 +459,10 @@ DECLARE
   v_count integer;
   v_now timestamptz := now();
 BEGIN
+  IF p_key IS NULL OR length(trim(p_key)) = 0 OR p_limit < 1 OR p_window_seconds < 1 THEN
+    RAISE EXCEPTION 'Invalid rate limit arguments';
+  END IF;
+
   INSERT INTO public.api_rate_limits (key, count, window_start)
   VALUES (p_key, 1, v_now)
   ON CONFLICT (key) DO UPDATE
@@ -462,7 +482,8 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION public.check_rate_limit(text, integer, integer) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.check_rate_limit(text, integer, integer) TO authenticated, service_role;
+REVOKE ALL ON FUNCTION public.check_rate_limit(text, integer, integer) FROM anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.check_rate_limit(text, integer, integer) TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.email_send_logs (
   id              uuid primary key default gen_random_uuid(),

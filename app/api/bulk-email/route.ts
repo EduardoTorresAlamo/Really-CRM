@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
+import { createServiceRoleClient } from '@/lib/supabase/service'
 import {
   isEmailServiceConfigured,
   sendClientEmailsBatch,
@@ -37,12 +38,7 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const limited = await checkPersistentRateLimit(
-    supabase,
-    `bulk-email:${user.id}`,
-    1,
-    10
-  )
+  const limited = await checkPersistentRateLimit(`bulk-email:${user.id}`, 1, 10)
   if (limited) {
     return NextResponse.json(
       { error: 'Espera unos segundos antes de enviar otro correo.' },
@@ -145,39 +141,59 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  // Enforce Resend free-tier daily budget using email_send_logs when table exists
-  try {
-    const utcDayStart = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`
-    const { count: realtorTodayCount } = await supabase
-      .from('email_send_logs')
-      .select('id', { count: 'exact', head: true })
-      .eq('realtor_id', user.id)
-      .gte('created_at', utcDayStart)
+  // Enforce Resend free-tier daily budget using email_send_logs.
+  // The global count MUST use the service-role client because RLS hides other realtors' rows.
+  const utcDayStart = `${new Date().toISOString().slice(0, 10)}T00:00:00.000Z`
+  const { count: realtorTodayCount, error: realtorCountError } = await supabase
+    .from('email_send_logs')
+    .select('id', { count: 'exact', head: true })
+    .eq('realtor_id', user.id)
+    .gte('created_at', utcDayStart)
 
-    if ((realtorTodayCount ?? 0) + eligible.length > DAILY_REALTOR_EMAIL_CAP) {
+  if (!realtorCountError && (realtorTodayCount ?? 0) + eligible.length > DAILY_REALTOR_EMAIL_CAP) {
+    return NextResponse.json(
+      {
+        error: `Por seguridad, el límite diario es de ${DAILY_REALTOR_EMAIL_CAP} correos por cuenta. Selecciona menos destinatarios o intenta mañana.`,
+      },
+      { status: 429 }
+    )
+  }
+
+  const serviceSupabase = createServiceRoleClient()
+  if (!serviceSupabase) {
+    console.error('[bulk-email] SUPABASE_SERVICE_ROLE_KEY is not configured')
+    return NextResponse.json(
+      {
+        error:
+          'El servicio de correo aún no está configurado completamente. Contacta al administrador.',
+      },
+      { status: 503 }
+    )
+  }
+
+  const { count: globalTodayCount, error: globalCountError } = await serviceSupabase
+    .from('email_send_logs')
+    .select('id', { count: 'exact', head: true })
+    .gte('created_at', utcDayStart)
+
+  if (globalCountError) {
+    if (globalCountError.code !== '42P01' && globalCountError.code !== 'PGRST205') {
+      console.error('[bulk-email] global daily cap check failed:', globalCountError.message)
       return NextResponse.json(
         {
-          error: `Por seguridad, el límite diario es de ${DAILY_REALTOR_EMAIL_CAP} correos por cuenta. Selecciona menos destinatarios o intenta mañana.`,
+          error:
+            'No se pudo verificar el límite diario de envíos. Intenta de nuevo en unos minutos.',
         },
-        { status: 429 }
+        { status: 503 }
       )
     }
-
-    const { count: globalTodayCount } = await supabase
-      .from('email_send_logs')
-      .select('id', { count: 'exact', head: true })
-      .gte('created_at', utcDayStart)
-
-    if ((globalTodayCount ?? 0) + eligible.length > DAILY_GLOBAL_EMAIL_CAP) {
-      return NextResponse.json(
-        {
-          error: 'Se alcanzó el límite diario de envíos por hoy. Intenta mañana o contacta por WhatsApp.',
-        },
-        { status: 429 }
-      )
-    }
-  } catch {
-    // Graceful when table is not yet migrated
+  } else if ((globalTodayCount ?? 0) + eligible.length > DAILY_GLOBAL_EMAIL_CAP) {
+    return NextResponse.json(
+      {
+        error: 'Se alcanzó el límite diario de envíos por hoy. Intenta mañana o contacta por WhatsApp.',
+      },
+      { status: 429 }
+    )
   }
 
   const payloads: ClientEmailParams[] = eligible.map((item) => ({

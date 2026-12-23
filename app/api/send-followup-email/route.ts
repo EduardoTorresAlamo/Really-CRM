@@ -22,12 +22,7 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const limited = await checkPersistentRateLimit(
-    supabase,
-    `followup-reminder:${user.id}`,
-    10,
-    3600
-  )
+  const limited = await checkPersistentRateLimit(`followup-reminder:${user.id}`, 10, 3600)
   if (limited) {
     return NextResponse.json(
       { error: 'Ya enviaste varios recordatorios esta hora. Espera un poco antes de enviar otro.' },

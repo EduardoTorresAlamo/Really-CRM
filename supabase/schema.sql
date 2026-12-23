@@ -102,7 +102,7 @@ create table properties (
   constraint fk_properties_seller_client
     foreign key (seller_client_id, realtor_id)
     references clients(id, realtor_id)
-    on delete set null
+    on delete set null (seller_client_id)
 );
 
 -- ============================================================
@@ -406,6 +406,10 @@ declare
   v_count integer;
   v_now timestamptz := now();
 begin
+  if p_key is null or length(trim(p_key)) = 0 or p_limit < 1 or p_window_seconds < 1 then
+    raise exception 'Invalid rate limit arguments';
+  end if;
+
   insert into public.api_rate_limits (key, count, window_start)
   values (p_key, 1, v_now)
   on conflict (key) do update
@@ -425,7 +429,8 @@ end;
 $$;
 
 revoke all on function public.check_rate_limit(text, integer, integer) from public;
-grant execute on function public.check_rate_limit(text, integer, integer) to authenticated, service_role;
+revoke all on function public.check_rate_limit(text, integer, integer) from anon, authenticated;
+grant execute on function public.check_rate_limit(text, integer, integer) to service_role;
 
 create or replace function public.get_dashboard_stats(p_today date)
 returns json
