@@ -11,7 +11,7 @@ const PROPERTY_TYPE_KEYWORDS: Record<PropertyType, string[]> = {
   commercial: ['commercial', 'comercial', 'office', 'oficina', 'retail', 'local comercial', 'edificio'],
 }
 
-const PR_LOCATIONS = [
+export const PR_LOCATIONS = [
   'San Juan',
   'Guaynabo',
   'Bayamón',
@@ -49,7 +49,6 @@ const PR_LOCATIONS = [
   'Rincón',
   'Rincon',
   'Isabela',
-  'Dorado',
   'Palmas del Mar',
   'Hato Rey',
   'Condado',
@@ -85,12 +84,46 @@ function extractPrice(text: string): number | null {
   return Math.max(...candidates)
 }
 
-function extractCount(text: string, units: string[]): number | null {
-  const re = new RegExp(`(\\d+(?:\\.\\d)?)\\s*(?:${units.join('|')})`, 'i')
-  const match = text.match(re)
-  if (!match) return null
-  const value = Number.parseFloat(match[1])
-  return Number.isFinite(value) ? value : null
+const BEDROOM_UNITS = [
+  'bedrooms?',
+  'beds?',
+  'bd',
+  'br',
+  'habitaciones',
+  'habitaci[oó]n',
+  'habs?',
+  'cuartos?',
+  'rec[aá]maras?',
+  'dormitorios?',
+]
+const BEDROOM_SHORT_UNITS = ['h']
+
+const BATHROOM_UNITS = [
+  'bathrooms?',
+  'baths?',
+  'ba',
+  'ba[nñ]os?',
+]
+const BATHROOM_SHORT_UNITS = ['b']
+
+function findFirstCount(text: string, units: string[]): number | null {
+  const re = new RegExp(`(?<![\\d.,$])(\\d+(?:\\.\\d)?)\\s*(?:${units.join('|')})(?!\\p{L})`, 'giu')
+  for (const match of text.matchAll(re)) {
+    const value = Number.parseFloat(match[1])
+    if (Number.isFinite(value) && value >= 0 && value <= 50) {
+      return value
+    }
+  }
+  return null
+}
+
+function extractCount(text: string, units: string[], fallbackUnits?: string[]): number | null {
+  const primary = findFirstCount(text, units)
+  if (primary != null) return primary
+  if (fallbackUnits && fallbackUnits.length > 0) {
+    return findFirstCount(text, fallbackUnits)
+  }
+  return null
 }
 
 function extractPropertyType(text: string): PropertyType | null {
@@ -245,8 +278,8 @@ export function parsePropertyText(rawText: string, titleHint?: string | null): P
   const price = extractPrice(cleanText)
   const location = extractLocation(cleanText)
   const propertyType = extractPropertyType(cleanText)
-  const bedrooms = extractCount(cleanText, ['bed', 'beds', 'bd', 'br', 'hab', 'habs', 'h', 'cuartos?', 'recámaras?', 'recamaras?', 'dormitorios?'])
-  const bathrooms = extractCount(cleanText, ['bath', 'baths', 'ba', 'b', 'baños?', 'banos?'])
+  const bedrooms = extractCount(cleanText, BEDROOM_UNITS, BEDROOM_SHORT_UNITS)
+  const bathrooms = extractCount(cleanText, BATHROOM_UNITS, BATHROOM_SHORT_UNITS)
   const saleType = extractSaleType(cleanText)
 
   return {
@@ -303,8 +336,8 @@ export async function parsePropertyListing(url: string): Promise<ParsedProperty>
   const price = extractPrice(haystack)
   const location = extractLocation(`${metaText} ${pageText}`, safeUrl)
   const propertyType = extractPropertyType(haystack)
-  const bedrooms = extractCount(haystack, ['bed', 'beds', 'bd', 'br', 'hab', 'habs', 'cuartos?', 'recámaras?', 'recamaras?', 'dormitorios?'])
-  const bathrooms = extractCount(haystack, ['bath', 'baths', 'ba', 'baños?', 'banos?'])
+  const bedrooms = extractCount(haystack, BEDROOM_UNITS)
+  const bathrooms = extractCount(haystack, BATHROOM_UNITS)
   const saleType = extractSaleType(haystack)
 
   const lackingCoreSpecs = price == null && bedrooms == null && propertyType == null

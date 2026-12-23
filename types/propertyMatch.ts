@@ -26,6 +26,17 @@ export interface MatchResult {
   talkingPoint?: string | null
 }
 
+/** Manual property attribute overrides submitted to refine matching or recover from blocked scraping. */
+export interface PropertyMatchOverrides {
+  title?: string | null
+  price?: number | null
+  location?: string | null
+  propertyType?: PropertyType | null
+  bedrooms?: number | null
+  bathrooms?: number | null
+  saleType?: SaleType | null
+}
+
 /** Combined response returned by POST /api/property-match. */
 export interface PropertyMatchResponse {
   property: ParsedProperty

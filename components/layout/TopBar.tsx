@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import {
@@ -42,12 +42,14 @@ function getMobileSectionTitle(pathname: string): string {
 
 export default function TopBar({ profile }: TopBarProps) {
   const pathname = usePathname()
+  const router = useRouter()
   const supabase = createClient()
   const [mobileOpen, setMobileOpen] = useState(false)
 
   async function handleSignOut() {
     await supabase.auth.signOut()
-    window.location.assign('/login')
+    router.replace('/login')
+    router.refresh()
   }
 
   const initials = profile?.name

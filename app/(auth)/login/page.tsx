@@ -3,7 +3,7 @@
 export const dynamic = 'force-dynamic'
 
 import { Suspense, useState } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,6 +13,7 @@ import { toast } from 'sonner'
 import { ArrowRight, Eye, EyeOff, MailCheck, AlertCircle } from 'lucide-react'
 
 function LoginFormContent() {
+  const router = useRouter()
   const searchParams = useSearchParams()
   const initialMode = searchParams.get('mode') === 'signup' ? 'signup' : 'login'
   const authErrorParam = searchParams.get('error')
@@ -46,7 +47,8 @@ function LoginFormContent() {
       return
     }
 
-    window.location.assign('/dashboard')
+    router.replace('/dashboard')
+    router.refresh()
   }
 
   async function handleMagicLink() {
@@ -113,7 +115,8 @@ function LoginFormContent() {
         return
       }
 
-      window.location.assign('/dashboard?welcome=1')
+      router.replace('/dashboard?welcome=1')
+      router.refresh()
     } catch {
       setLoading(false)
       toast.error('Error de conexión. Intenta otra vez.')

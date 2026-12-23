@@ -14,6 +14,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { createPropertyAction, updatePropertyAction } from '@/app/actions/properties'
 import { PROPERTY_STATUS_OPTIONS, PROPERTY_TYPE_OPTIONS } from '@/lib/constants/labels'
+import { extractPropertyPasteInput } from '@/lib/propertyPaste'
 import { toast } from 'sonner'
 import { Sparkles } from 'lucide-react'
 import type { Property, PropertyStatus } from '@/types/property'
@@ -25,6 +26,7 @@ interface PropertyFormModalProps {
   onOpenChange: (open: boolean) => void
   property?: Property | null
   initialParsed?: ParsedProperty | null
+  initialListingUrl?: string | null
   onSaved: () => void
 }
 
@@ -33,6 +35,7 @@ export default function PropertyFormModal({
   onOpenChange,
   property,
   initialParsed,
+  initialListingUrl,
   onSaved,
 }: PropertyFormModalProps) {
   const [quickPaste, setQuickPaste] = useState('')
@@ -64,7 +67,7 @@ export default function PropertyFormModal({
   const [status, setStatus] = useState<PropertyStatus>(
     property?.status ?? 'available'
   )
-  const [listingUrl, setListingUrl] = useState(property?.listing_url ?? '')
+  const [listingUrl, setListingUrl] = useState(property?.listing_url ?? initialListingUrl ?? '')
   const [notes, setNotes] = useState(property?.notes ?? '')
   const [rawDescription, setRawDescription] = useState(
     property?.raw_description ?? initialParsed?.rawDescription ?? ''
@@ -76,9 +79,10 @@ export default function PropertyFormModal({
     setParsing(true)
 
     try {
-      const payload = /^https?:\/\//i.test(trimmed)
-        ? { url: trimmed, parseOnly: true }
-        : { text: trimmed, parseOnly: true }
+      const extracted = extractPropertyPasteInput(quickPaste)
+      if (!extracted.url && !extracted.text) return
+
+      const payload = { ...extracted, parseOnly: true }
 
       const res = await fetch('/api/property-match', {
         method: 'POST',
@@ -105,7 +109,7 @@ export default function PropertyFormModal({
       if (p.saleType) setSaleType(p.saleType)
       if (p.bedrooms != null) setBedrooms(String(p.bedrooms))
       if (p.bathrooms != null) setBathrooms(String(p.bathrooms))
-      if (/^https?:\/\//i.test(trimmed)) setListingUrl(trimmed)
+      if (extracted.url) setListingUrl(extracted.url)
       setRawDescription(p.rawDescription || trimmed)
 
       if (p.scrapeBlocked) {

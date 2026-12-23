@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Search } from 'lucide-react'
+import { extractPropertyPasteInput } from '@/lib/propertyPaste'
 
 interface MatchFormProps {
   onSubmit: (payload: { url?: string; text?: string }) => void
@@ -16,13 +17,9 @@ export default function MatchForm({ onSubmit, loading }: MatchFormProps) {
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    const trimmed = input.trim()
-    if (!trimmed) return
-    if (/^https?:\/\//i.test(trimmed)) {
-      onSubmit({ url: trimmed })
-    } else {
-      onSubmit({ text: trimmed })
-    }
+    const payload = extractPropertyPasteInput(input)
+    if (!payload.url && !payload.text) return
+    onSubmit(payload)
   }
 
   return (

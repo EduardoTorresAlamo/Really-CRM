@@ -70,17 +70,25 @@ function applyOverrides(
       ? overrides.location.trim() || null
       : base.location
   const title =
-    typeof overrides.title === 'string' ? overrides.title.trim() || base.title : base.title
+    typeof overrides.title === 'string'
+      ? overrides.title.trim() || base.title
+      : location && !base.location
+        ? `Propiedad en ${location}`
+        : base.title
   const propertyType =
-    typeof overrides.propertyType === 'string' &&
-    VALID_PROPERTY_TYPES.has(overrides.propertyType as PropertyType)
-      ? (overrides.propertyType as PropertyType)
-      : base.propertyType
+    overrides.propertyType === null || overrides.propertyType === ''
+      ? null
+      : typeof overrides.propertyType === 'string' &&
+          VALID_PROPERTY_TYPES.has(overrides.propertyType as PropertyType)
+        ? (overrides.propertyType as PropertyType)
+        : base.propertyType
   const saleType =
-    typeof overrides.saleType === 'string' &&
-    VALID_SALE_TYPES.has(overrides.saleType as SaleType)
-      ? (overrides.saleType as SaleType)
-      : base.saleType
+    overrides.saleType === null || overrides.saleType === ''
+      ? null
+      : typeof overrides.saleType === 'string' &&
+          VALID_SALE_TYPES.has(overrides.saleType as SaleType)
+        ? (overrides.saleType as SaleType)
+        : base.saleType
 
   const hasEnoughSpecs = price != null || bedrooms != null || propertyType != null || location != null
 
@@ -110,12 +118,7 @@ export async function POST(request: NextRequest) {
     )
   }
 
-  const limited = await checkPersistentRateLimit(
-    supabase,
-    `property-match:${user.id}`,
-    10,
-    60
-  )
+  const limited = await checkPersistentRateLimit(`property-match:${user.id}`, 10, 60)
   if (limited) {
     return NextResponse.json(
       { error: 'Estás buscando muy rápido. Espera un momento e intenta otra vez.' },
@@ -184,17 +187,33 @@ export async function POST(request: NextRequest) {
       parsedProperty = await parsePropertyListing(rawUrl)
       if (rawText) {
         const textSpecs = parsePropertyText(rawText)
+        const mergedPrice = parsedProperty.price ?? textSpecs.price
+        const mergedLocation = parsedProperty.location ?? textSpecs.location
+        const mergedPropertyType = parsedProperty.propertyType ?? textSpecs.propertyType
+        const mergedBedrooms = parsedProperty.bedrooms ?? textSpecs.bedrooms
+        const mergedBathrooms = parsedProperty.bathrooms ?? textSpecs.bathrooms
+        const mergedSaleType = parsedProperty.saleType ?? textSpecs.saleType
+        const hasEnoughSpecs =
+          mergedPrice != null ||
+          mergedBedrooms != null ||
+          mergedPropertyType != null ||
+          mergedLocation != null
+
         parsedProperty = {
           ...parsedProperty,
-          price: parsedProperty.price ?? textSpecs.price,
-          location: parsedProperty.location ?? textSpecs.location,
-          propertyType: parsedProperty.propertyType ?? textSpecs.propertyType,
-          bedrooms: parsedProperty.bedrooms ?? textSpecs.bedrooms,
-          bathrooms: parsedProperty.bathrooms ?? textSpecs.bathrooms,
-          saleType: parsedProperty.saleType ?? textSpecs.saleType,
+          title:
+            !parsedProperty.location && mergedLocation
+              ? `Propiedad en ${mergedLocation}`
+              : parsedProperty.title,
+          price: mergedPrice,
+          location: mergedLocation,
+          propertyType: mergedPropertyType,
+          bedrooms: mergedBedrooms,
+          bathrooms: mergedBathrooms,
+          saleType: mergedSaleType,
           rawDescription: rawText.slice(0, 600),
-          scrapeBlocked: false,
-          scrapeNotice: null,
+          scrapeBlocked: hasEnoughSpecs ? false : parsedProperty.scrapeBlocked,
+          scrapeNotice: hasEnoughSpecs ? null : parsedProperty.scrapeNotice,
         }
       }
     } else if (rawText) {
@@ -293,13 +312,11 @@ export async function POST(request: NextRequest) {
     if (baseMatches.length > 0 && process.env.ANTHROPIC_API_KEY?.trim()) {
       const todayPR = getTodayInPR()
       const userDailyBlocked = await checkPersistentRateLimit(
-        supabase,
         `ai-match-day:${user.id}:${todayPR}`,
         20,
         86400
       )
       const globalDailyBlocked = await checkPersistentRateLimit(
-        supabase,
         `ai-match-global:${todayPR}`,
         150,
         86400

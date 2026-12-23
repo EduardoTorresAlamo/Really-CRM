@@ -30,7 +30,7 @@ import {
   Users,
 } from 'lucide-react'
 import type { Property } from '@/types/property'
-import type { PropertyMatchResponse } from '@/types/propertyMatch'
+import type { PropertyMatchOverrides, PropertyMatchResponse } from '@/types/propertyMatch'
 
 interface PropertiesHubProps {
   initialProperties: Property[]
@@ -63,11 +63,33 @@ export default function PropertiesHub({
   const [matchLoading, setMatchLoading] = useState(false)
   const [matchingPropertyTitle, setMatchingPropertyTitle] = useState<string | null>(null)
   const [matchResult, setMatchResult] = useState<PropertyMatchResponse | null>(null)
+  const [lastMatchRequest, setLastMatchRequest] = useState<{
+    propertyId?: string
+    url?: string
+    text?: string
+  } | null>(null)
+  const [matchVersion, setMatchVersion] = useState(0)
   const [saveParsedOpen, setSaveParsedOpen] = useState(false)
 
-  async function runMatch(payload: { propertyId?: string; url?: string; text?: string }, label?: string) {
+  async function runMatch(
+    payload: {
+      propertyId?: string
+      url?: string
+      text?: string
+      overrides?: PropertyMatchOverrides
+    },
+    label?: string,
+    options?: { preserveRequest?: boolean }
+  ) {
     setMatchLoading(true)
     setMatchingPropertyTitle(label ?? null)
+    if (!options?.preserveRequest) {
+      setLastMatchRequest({
+        propertyId: payload.propertyId,
+        url: payload.url,
+        text: payload.text,
+      })
+    }
     try {
       const res = await fetch('/api/property-match', {
         method: 'POST',
@@ -79,7 +101,15 @@ export default function PropertiesHub({
         toast.error(data.error ?? 'No se pudo buscar compradores.')
         return
       }
-      setMatchResult(data)
+      setMatchResult((prev) => ({
+        ...data,
+        property: {
+          ...data.property,
+          rawDescription:
+            data.property.rawDescription || prev?.property.rawDescription || '',
+        },
+      }))
+      setMatchVersion((v) => v + 1)
       if (data.matches.length === 0) {
         toast.info('Ningún comprador activo encaja todavía con esos datos.')
       } else {
@@ -92,6 +122,20 @@ export default function PropertiesHub({
     } finally {
       setMatchLoading(false)
     }
+  }
+
+  function handleApplyOverrides(overrides: PropertyMatchOverrides) {
+    const basePayload = lastMatchRequest?.propertyId
+      ? { propertyId: lastMatchRequest.propertyId }
+      : lastMatchRequest?.text
+        ? { text: lastMatchRequest.text }
+        : {}
+
+    runMatch(
+      { ...basePayload, overrides },
+      matchingPropertyTitle ?? 'Cruce rápido',
+      { preserveRequest: true }
+    )
   }
 
   async function handleConfirmDelete() {
@@ -340,7 +384,12 @@ export default function PropertiesHub({
             )}
           </div>
 
-          <ParsedPropertyCard property={matchResult.property} />
+          <ParsedPropertyCard
+            key={matchVersion}
+            property={matchResult.property}
+            loading={matchLoading}
+            onApplyOverrides={handleApplyOverrides}
+          />
 
           {matchResult.matches.length === 0 ? (
             <div className="rounded-2xl border border-hairline bg-surface p-6 text-center">
@@ -392,10 +441,11 @@ export default function PropertiesHub({
 
       {/* Save from Quick Match Modal */}
       <PropertyFormModal
-        key={saveParsedOpen ? 'save-parsed-open' : 'save-parsed-closed'}
+        key={saveParsedOpen ? `save-parsed-open-${matchVersion}` : 'save-parsed-closed'}
         open={saveParsedOpen}
         onOpenChange={setSaveParsedOpen}
         initialParsed={matchResult?.property ?? null}
+        initialListingUrl={lastMatchRequest?.url ?? null}
         onSaved={() => {
           setMode('saved')
           router.refresh()
