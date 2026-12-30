@@ -1,75 +1,89 @@
+import Link from 'next/link'
 import { Card, CardContent } from '@/components/ui/card'
-import { Users, UserCheck, Home, Bell } from 'lucide-react'
+import { Bell, Building2, Home, Users } from 'lucide-react'
 
-/**
- * Props for the StatsCards component.
- */
 interface StatsCardsProps {
-  /** Total number of clients across all statuses. */
   totalClients: number
-  /** Number of active buyer clients. */
   activeBuyers: number
-  /** Number of active seller clients. */
-  activeSellers: number
-  /** Number of incomplete follow-ups scheduled before today. */
+  totalProperties: number
   overdueFollowUps: number
 }
 
-/**
- * Grid of four KPI cards shown at the top of the dashboard.
- *
- * The overdue follow-ups card icon turns black (high-contrast alert) when
- * there are overdue items, drawing the realtor's attention.
- *
- * @param props - StatsCardsProps with the four aggregate counts.
- * @returns A 2-column (mobile) / 4-column (desktop) grid of stat cards.
- */
 export default function StatsCards({
   totalClients,
   activeBuyers,
-  activeSellers,
+  totalProperties,
   overdueFollowUps,
 }: StatsCardsProps) {
   const stats = [
-    { label: 'Total Clients', value: totalClients, icon: Users },
-    { label: 'Active Buyers', value: activeBuyers, icon: Home },
-    { label: 'Active Sellers', value: activeSellers, icon: UserCheck },
-    { label: 'Overdue Follow-ups', value: overdueFollowUps, icon: Bell, alert: overdueFollowUps > 0 },
+    {
+      href: '/follow-ups',
+      label: 'Atrasados',
+      value: overdueFollowUps,
+      icon: Bell,
+      alert: overdueFollowUps > 0,
+      hint: overdueFollowUps > 0 ? 'Requiere atención hoy' : 'Al día',
+    },
+    {
+      href: '/clients',
+      label: 'Clientes',
+      value: totalClients,
+      icon: Users,
+      alert: false,
+      hint: 'Ver cartera',
+    },
+    {
+      href: '/clients?type=buyer',
+      label: 'Compradores',
+      value: activeBuyers,
+      icon: Home,
+      alert: false,
+      hint: 'Activos buscando',
+    },
+    {
+      href: '/properties',
+      label: 'Propiedades',
+      value: totalProperties,
+      icon: Building2,
+      alert: false,
+      hint: 'Disponibles',
+    },
   ]
 
   return (
-    <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-      {stats.map(({ label, value, icon: Icon, alert }) => (
-        <Card
-          key={label}
-          className="ring-hairline transition-shadow duration-200 ease-fluid hover:shadow-hairline"
-        >
-          <CardContent className="px-5 pb-1 pt-1">
-            <div className="flex items-start justify-between gap-3">
-              <p className="font-mono text-[10.5px] uppercase leading-[1.4] tracking-[0.14em] text-ink-subtle">
-                {label}
+    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      {stats.map(({ href, label, value, icon: Icon, alert, hint }) => (
+        <Link key={label} href={href} className="block rounded-xl focus-visible:outline-none">
+          <Card
+            className={`ring-hairline transition-shadow duration-200 hover:shadow-hairline ${
+              alert ? 'border-red-300 bg-red-50/60' : ''
+            }`}
+          >
+            <CardContent className="px-4 py-3 sm:px-5">
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-mono text-[11px] uppercase leading-tight tracking-[0.12em] text-ink-subtle">
+                  {label}
+                </p>
+                <Icon
+                  className={
+                    alert ? 'h-4 w-4 shrink-0 text-red-700' : 'h-4 w-4 shrink-0 text-ink-muted'
+                  }
+                  strokeWidth={1.75}
+                  aria-hidden
+                />
+              </div>
+              <p
+                data-numeric
+                className="mt-2.5 text-3xl font-normal leading-none tracking-[-0.02em] text-ink"
+              >
+                {value}
               </p>
-              <Icon
-                className={alert ? 'h-4 w-4 shrink-0 text-ink' : 'h-4 w-4 shrink-0 text-hairline'}
-                strokeWidth={1.75}
-                aria-hidden
-              />
-            </div>
-            {/* data-numeric locks tabular figures so the four values stay on a common
-                vertical rhythm as counts change. */}
-            <p
-              data-numeric
-              className="mt-3 text-[2rem] font-normal leading-none tracking-[-0.02em] text-ink"
-            >
-              {value}
-            </p>
-            {/* The alert is stated, not just implied by an icon colour shift -- colour
-                alone is not an accessible signal. */}
-            {alert && (
-              <p className="mt-2 text-xs text-ink-subtle">Needs attention today</p>
-            )}
-          </CardContent>
-        </Card>
+              <p className={`mt-1.5 text-xs ${alert ? 'font-medium text-red-800' : 'text-ink-subtle'}`}>
+                {hint}
+              </p>
+            </CardContent>
+          </Card>
+        </Link>
       ))}
     </div>
   )

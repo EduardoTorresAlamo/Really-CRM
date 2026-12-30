@@ -1,46 +1,35 @@
-import { format, parseISO } from 'date-fns'
+import { formatDateTimePR } from '@/lib/timezone'
 import type { ClientHistory } from '@/types/clientHistory'
 
-/**
- * Props for the HistoryTab component.
- */
 interface HistoryTabProps {
-  /** Chronological list of history events for this client, newest first. */
   history: ClientHistory[]
 }
 
-/**
- * History tab within the client detail page.
- *
- * Renders an ordered timeline of client_history events (created, edited, etc.)
- * with a vertical connector line between entries to visually indicate sequence.
- *
- * @param props - HistoryTabProps containing the history event array.
- * @returns The history timeline JSX, or an empty-state message.
- */
 export default function HistoryTab({ history }: HistoryTabProps) {
   if (history.length === 0) {
     return (
-      <div className="text-center py-12 text-muted-foreground">
-        <p className="text-sm">No history recorded yet.</p>
+      <div className="rounded-2xl border border-hairline bg-surface py-12 text-center">
+        <p className="text-sm text-ink-subtle">
+          Todavía no hay actividad registrada para este cliente.
+        </p>
       </div>
     )
   }
 
   return (
-    <div className="space-y-1">
+    <div className="rounded-2xl border border-hairline bg-surface p-4 sm:p-5">
       {history.map((event, idx) => (
         <div key={event.id} className="flex gap-4 py-3">
           <div className="flex flex-col items-center">
-            <div className="w-2.5 h-2.5 rounded-full bg-primary mt-1 shrink-0" />
+            <div className="mt-1 h-2.5 w-2.5 shrink-0 rounded-full bg-ink" />
             {idx < history.length - 1 && (
-              <div className="flex-1 w-px bg-gray-200 mt-1" />
+              <div className="mt-1 w-px flex-1 bg-hairline-soft" />
             )}
           </div>
-          <div className="pb-3 min-w-0">
-            <p className="text-sm font-medium text-gray-900">{event.description}</p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {format(parseISO(event.created_at), 'MMM d, yyyy · h:mm a')}
+          <div className="min-w-0 pb-2">
+            <p className="text-sm font-medium text-ink">{event.description}</p>
+            <p className="mt-0.5 text-xs text-ink-subtle">
+              {formatDateTimePR(event.created_at)}
             </p>
           </div>
         </div>

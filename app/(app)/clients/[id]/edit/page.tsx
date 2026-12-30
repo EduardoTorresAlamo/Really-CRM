@@ -1,22 +1,20 @@
 import { notFound, redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { getCurrentUser } from '@/lib/supabase/auth'
 import ClientForm from '@/components/clients/ClientForm'
 import type { Client } from '@/types/client'
 
-// Edit client page — pre-populates ClientForm. The row is scoped by UUID + realtor_id, so a realtor
-// can't edit another's client; missing/not-yours both 404 (avoids disclosing UUID existence).
-// params is a Promise in Next.js 16 and must be awaited.
+export const dynamic = 'force-dynamic'
+
 export default async function EditClientPage({
   params,
 }: {
   params: Promise<{ id: string }>
 }) {
-  const { id } = await params
-  const supabase = await createClient()
-  const { data: { user } } = await supabase.auth.getUser()
+  const [{ id }, user] = await Promise.all([params, getCurrentUser()])
   if (!user) redirect('/login')
 
-  // .eq('realtor_id', user.id) ensures the realtor can only edit their own clients
+  const supabase = await createClient()
   const { data: client } = await supabase
     .from('clients')
     .select('*')
@@ -27,10 +25,10 @@ export default async function EditClientPage({
   if (!client) notFound()
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Edit Client</h1>
-        <p className="text-sm text-muted-foreground">{client.name}</p>
+        <h1 className="text-2xl font-normal text-ink sm:text-[2rem]">Editar cliente</h1>
+        <p className="mt-1 text-sm text-ink-subtle">{client.name}</p>
       </div>
       <ClientForm client={client as Client} userId={user.id} mode="edit" />
     </div>

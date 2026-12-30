@@ -2,86 +2,51 @@
 
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Search } from 'lucide-react'
+import { extractPropertyPasteInput } from '@/lib/propertyPaste'
 
-/**
- * Props for the MatchForm component.
- */
 interface MatchFormProps {
-  /** Callback invoked with the trimmed URL string when the form is submitted. */
-  onSubmit: (url: string) => void
-  /** When true, the submit button shows a spinner and is disabled. */
+  onSubmit: (payload: { url?: string; text?: string }) => void
   loading: boolean
 }
 
-/**
- * URL input form for the property-match feature.
- *
- * Controlled input with trimming on submit to strip accidental whitespace from
- * pasted URLs. The submit button is disabled while loading or when the input is empty.
- *
- * @param props - MatchFormProps with submit callback and loading flag.
- * @returns The URL input form JSX.
- */
 export default function MatchForm({ onSubmit, loading }: MatchFormProps) {
-  const [url, setUrl] = useState('')
+  const [input, setInput] = useState('')
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    if (url.trim()) onSubmit(url.trim())
+    const payload = extractPropertyPasteInput(input)
+    if (!payload.url && !payload.text) return
+    onSubmit(payload)
   }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-3">
       <div className="space-y-2">
-        <Label
-          htmlFor="property-url"
-          className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-ink-subtle"
-        >
-          Property Listing URL
+        <Label htmlFor="property-quick-input">
+          Pega el mensaje de WhatsApp o el enlace de la propiedad
         </Label>
-        {/* Stacks on mobile so the URL field keeps a usable width instead of being
-            squeezed by the button. */}
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Input
-            id="property-url"
-            type="url"
-            inputMode="url"
-            aria-describedby="property-url-hint"
-            placeholder="https://www.zillow.com/homedetails/..."
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            required
-            disabled={loading}
-            className="h-10 flex-1 px-3 text-sm"
-          />
-          <Button
-            type="submit"
-            disabled={loading || !url.trim()}
-            className="h-10 shrink-0 px-4"
-          >
-            {loading ? (
-              <>
-                <span
-                  aria-hidden
-                  className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/30 border-t-white"
-                />
-                Analyzing
-              </>
-            ) : (
-              <>
-                <Search className="h-4 w-4" strokeWidth={1.75} />
-                Find Matches
-              </>
-            )}
-          </Button>
-        </div>
+        <Textarea
+          id="property-quick-input"
+          rows={3}
+          aria-describedby="property-quick-hint"
+          placeholder="Ej. Casa en Guaynabo $310,000, 3 cuartos, 2 baños, préstamo FHA — o pega un enlace https://..."
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
+          disabled={loading}
+        />
       </div>
-      <p id="property-url-hint" className="text-xs leading-relaxed text-ink-subtle">
-        Paste a link from any real estate listing site (Zillow, Realtor.com, MLS).
-      </p>
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p id="property-quick-hint" className="text-xs text-ink-subtle">
+          Funciona con texto copiado de WhatsApp, Facebook, ClasificadosOnline o enlaces web.
+        </p>
+        <Button type="submit" size="lg" disabled={loading || !input.trim()}>
+          <Search className="h-4 w-4" />
+          {loading ? 'Buscando…' : 'Buscar compradores'}
+        </Button>
+      </div>
     </form>
   )
 }

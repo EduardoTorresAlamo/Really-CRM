@@ -1,85 +1,168 @@
 import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient as createServerClient } from '@supabase/supabase-js'
-import { sendFollowUpEmail } from '@/lib/resend/sendFollowUpEmail'
-import { format, parseISO } from 'date-fns'
+import { isEmailServiceConfigured } from '@/lib/resend/sendClientEmail'
+import {
+  sendDailyDigestsBatch,
+  type DailyDigestParams,
+} from '@/lib/resend/sendFollowUpEmail'
+import { formatDatePR, getTodayInPR } from '@/lib/timezone'
 
-// GET /api/cron/send-daily-followups — Vercel Cron, daily at 13:00 UTC (vercel.json).
-// Emails a reminder for every due/overdue, unsent follow-up across all realtors. Auth is a
-// CRON_SECRET Bearer token compared in constant time. Uses the service-role key to bypass RLS.
-// One failed email is logged but doesn't abort the rest. Response: { sent: number }.
+export const maxDuration = 60
+
+interface CronFollowUpRow {
+  id: string
+  realtor_id: string
+  scheduled_date: string
+  notes: string | null
+  clients: { id: string; name: string } | null
+  profiles: {
+    name: string
+    email: string
+    daily_reminder_enabled?: boolean | null
+  } | null
+}
+
+/**
+ * GET /api/cron/send-daily-followups — Vercel Cron (0 13 * * * = 9:00 AM AST in PR).
+ *
+ * 1. Keeps the Supabase free-tier database active via a real query.
+ * 2. Sends at most ONE morning digest email per realtor — and ONLY to realtors who
+ *    explicitly opted in (`profiles.daily_reminder_enabled === true`).
+ * 3. NEVER emails clients automatically.
+ */
 export async function GET(request: NextRequest) {
-  const cronSecret = process.env.CRON_SECRET
+  const cronSecret = process.env.CRON_SECRET?.trim()
   if (!cronSecret) {
     console.error('[cron] CRON_SECRET is not configured')
     return NextResponse.json({ error: 'Service misconfigured' }, { status: 500 })
   }
+
   const authHeader = request.headers.get('authorization')
   const expected = `Bearer ${cronSecret}`
-  // Length check first to avoid passing buffers of different sizes to timingSafeEqual,
-  // which throws if byte lengths differ
-  if (!authHeader || authHeader.length !== expected.length) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  }
-  // Constant-time comparison prevents an attacker from guessing the secret character by character
-  if (!timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected))) {
+  if (!authHeader) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  // Service role key bypasses RLS -- required here because the cron job must read
-  // follow-ups across all realtor accounts, not just one authenticated user's rows
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  )
-
-  const today = format(new Date(), 'yyyy-MM-dd')
-
-  // Fetch follow-ups that are not completed, not sent, and scheduled for today or earlier
-  const { data: followUps } = await supabase
-    .from('follow_ups')
-    .select('*, clients(id, name), profiles(name, email)')
-    .eq('completed', false)
-    .eq('email_sent', false)
-    .lte('scheduled_date', today)
-
-  if (!followUps?.length) {
-    return NextResponse.json({ sent: 0 })
+  const authBuf = Buffer.from(authHeader, 'utf8')
+  const expectedBuf = Buffer.from(expected, 'utf8')
+  if (authBuf.length !== expectedBuf.length || !timingSafeEqual(authBuf, expectedBuf)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
-  // No fallback domain — a wrong host in emailed links is a phishing vector. Fail loudly.
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL
-  if (!appUrl) {
-    console.error('[cron] NEXT_PUBLIC_APP_URL is not configured')
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/$/, '')
+
+  if (!supabaseUrl || !serviceKey || !appUrl) {
+    console.error('[cron] Missing SUPABASE_URL, SERVICE_ROLE_KEY, or NEXT_PUBLIC_APP_URL')
     return NextResponse.json({ error: 'Service misconfigured' }, { status: 500 })
   }
-  let sent = 0
 
-  for (const fu of followUps) {
-    const client = fu.clients as { id: string; name: string } | null
-    const profile = fu.profiles as { name: string; email: string } | null
+  const supabase = createServerClient(supabaseUrl, serviceKey, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  })
 
-    if (!client || !profile?.email) continue
+  const todayPR = getTodayInPR()
 
-    try {
-      // Send the follow-up email with relevant details
-      await sendFollowUpEmail({
-        to: profile.email,
-        realtorName: profile.name,
-        clientName: client.name,
-        followUpDate: format(parseISO(fu.scheduled_date), 'MMMM d, yyyy'),
-        notes: fu.notes,
-        clientUrl: `${appUrl}/clients/${client.id}`,
-      })
+  const { data: followUps, error: queryError } = await supabase
+    .from('follow_ups')
+    .select(
+      'id, realtor_id, scheduled_date, notes, clients(id, name), profiles(name, email, daily_reminder_enabled)'
+    )
+    .eq('completed', false)
+    .eq('email_sent', false)
+    .lte('scheduled_date', todayPR)
+    .order('scheduled_date', { ascending: true })
 
-      // Mark the follow-up as sent in the database
-      await supabase.from('follow_ups').update({ email_sent: true }).eq('id', fu.id)
-      sent++
-    } catch (err) {
-      // One failed email shouldn't abort the rest — log it so it shows up in Vercel logs
-      console.error(`Failed to send follow-up email for follow-up ${fu.id}:`, err)
+  if (queryError) {
+    console.error('[cron] follow_ups query error:', queryError.message)
+    return NextResponse.json({ error: 'Database query failed' }, { status: 500 })
+  }
+
+  const rows = (followUps ?? []) as unknown as CronFollowUpRow[]
+  if (rows.length === 0) {
+    return NextResponse.json({ sentDigests: 0, followUpsMarked: 0, skippedOptOut: 0 })
+  }
+
+  // Group due/overdue follow-ups by realtor; strictly require explicit opt-in (`daily_reminder_enabled === true`)
+  const byRealtor = new Map<
+    string,
+    {
+      digest: DailyDigestParams
+      followUpIds: string[]
+    }
+  >()
+
+  let skippedOptOut = 0
+  const todayLabel = formatDatePR(todayPR, 'full')
+
+  for (const fu of rows) {
+    if (!fu.clients || !fu.profiles?.email) continue
+    if (fu.profiles.daily_reminder_enabled !== true) {
+      skippedOptOut++
+      continue
+    }
+
+    let entry = byRealtor.get(fu.realtor_id)
+    if (!entry) {
+      entry = {
+        digest: {
+          to: fu.profiles.email,
+          realtorName: fu.profiles.name || 'Corredora',
+          todayLabel,
+          items: [],
+          appUrl,
+        },
+        followUpIds: [],
+      }
+      byRealtor.set(fu.realtor_id, entry)
+    }
+
+    entry.digest.items.push({
+      clientName: fu.clients.name,
+      scheduledDateLabel: formatDatePR(fu.scheduled_date, 'short'),
+      isOverdue: fu.scheduled_date < todayPR,
+      notes: fu.notes,
+      clientUrl: `${appUrl}/clients/${fu.clients.id}?tab=followups`,
+    })
+    entry.followUpIds.push(fu.id)
+  }
+
+  if (byRealtor.size === 0) {
+    return NextResponse.json({ sentDigests: 0, followUpsMarked: 0, skippedOptOut })
+  }
+
+  if (!isEmailServiceConfigured()) {
+    console.warn('[cron] Email service not configured; skipping digest send')
+    return NextResponse.json({
+      sentDigests: 0,
+      followUpsMarked: 0,
+      skippedOptOut,
+      emailConfigured: false,
+    })
+  }
+
+  const realtorEntries = Array.from(byRealtor.values())
+  const { succeededIndices } = await sendDailyDigestsBatch(
+    realtorEntries.map((e) => e.digest)
+  )
+
+  const sentFollowUpIds = succeededIndices.flatMap((idx) => realtorEntries[idx].followUpIds)
+  if (sentFollowUpIds.length > 0) {
+    const { error: updateErr } = await supabase
+      .from('follow_ups')
+      .update({ email_sent: true })
+      .in('id', sentFollowUpIds)
+
+    if (updateErr) {
+      console.error('[cron] Failed to mark follow-ups sent:', updateErr.message)
     }
   }
 
-  return NextResponse.json({ sent })
+  return NextResponse.json({
+    sentDigests: succeededIndices.length,
+    followUpsMarked: sentFollowUpIds.length,
+    skippedOptOut,
+  })
 }

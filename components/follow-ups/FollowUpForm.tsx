@@ -2,93 +2,146 @@
 
 import { useState } from 'react'
 import { format } from 'date-fns'
-import { createClient } from '@/lib/supabase/client'
+import { es } from 'date-fns/locale/es'
+import { createFollowUpAction } from '@/app/actions/followUps'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Calendar } from '@/components/ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { formatDatePR, getQuickFollowUpDates } from '@/lib/timezone'
 import { CalendarIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
-import TemplatePicker from '@/components/templates/TemplatePicker'
-import { applyTemplate } from '@/lib/email/templates'
 
 interface FollowUpFormProps {
   clientId: string
-  realtorId: string
-  clientName?: string // substitutes {{clientName}} when a template is picked
+  realtorId?: string
+  clientName?: string
   onSuccess: () => void
   onCancel: () => void
 }
 
-// Inline form to schedule a follow-up. The date is stored as a date-only ISO string (yyyy-MM-dd)
-// to dodge timezone issues. email_sent starts false so the daily cron picks it up if not sent
-// manually first.
-export default function FollowUpForm({ clientId, realtorId, clientName, onSuccess, onCancel }: FollowUpFormProps) {
-  const supabase = createClient()
-  const [date, setDate] = useState<Date>()
+export default function FollowUpForm({
+  clientId,
+  clientName,
+  onSuccess,
+  onCancel,
+}: FollowUpFormProps) {
+  const presets = getQuickFollowUpDates()
+  const [selectedDateStr, setSelectedDateStr] = useState<string>(presets.tomorrow)
+  const [calDate, setCalDate] = useState<Date | undefined>(undefined)
   const [notes, setNotes] = useState('')
   const [saving, setSaving] = useState(false)
   const [calOpen, setCalOpen] = useState(false)
 
+  const quickButtons = [
+    { label: 'Hoy', value: presets.today },
+    { label: 'Mañana', value: presets.tomorrow },
+    { label: 'En 3 días', value: presets.inThreeDays },
+    { label: 'En 1 semana', value: presets.nextWeek },
+  ]
+
   async function handleSave() {
-    if (!date) { toast.error('Please select a date'); return }
+    if (!selectedDateStr) {
+      toast.error('Elige una fecha para el seguimiento.')
+      return
+    }
     setSaving(true)
-
-    const { error } = await supabase.from('follow_ups').insert({
+    const result = await createFollowUpAction({
       client_id: clientId,
-      realtor_id: realtorId,
-      scheduled_date: format(date, 'yyyy-MM-dd'),
-      notes: notes || null,
-      completed: false,
-      email_sent: false,
+      scheduled_date: selectedDateStr,
+      notes: notes.trim() || null,
     })
-
     setSaving(false)
-    if (error) { toast.error('Failed to save follow-up'); return }
-    toast.success('Follow-up scheduled')
+
+    if (!result.ok) {
+      toast.error(result.error)
+      return
+    }
+
+    toast.success(`Seguimiento agendado para ${formatDatePR(selectedDateStr, 'short')}`)
     onSuccess()
   }
 
   return (
-    <div className="space-y-4 border rounded-lg p-4 bg-gray-50">
+    <div className="space-y-4 rounded-xl border border-hairline bg-surface p-4">
       <div className="space-y-2">
-        <Label>Follow-up Date</Label>
+        <Label>
+          {clientName ? `¿Cuándo hablar con ${clientName}?` : '¿Cuándo dar seguimiento?'}
+        </Label>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {quickButtons.map((btn) => {
+            const active = selectedDateStr === btn.value
+            return (
+              <button
+                key={btn.value}
+                type="button"
+                onClick={() => {
+                  setSelectedDateStr(btn.value)
+                  setCalDate(undefined)
+                }}
+                className={cn(
+                  'min-h-11 rounded-lg border px-3 text-sm font-medium transition-colors',
+                  active
+                    ? 'border-ink bg-ink text-white'
+                    : 'border-hairline bg-surface text-ink hover:bg-hairline-soft'
+                )}
+              >
+                {btn.label}
+              </button>
+            )
+          })}
+        </div>
+
         <Popover open={calOpen} onOpenChange={setCalOpen}>
-          <PopoverTrigger className={cn(buttonVariants({ variant: 'outline' }), 'w-full justify-start text-left font-normal', !date && 'text-muted-foreground')}>
-            <CalendarIcon className="mr-2 h-4 w-4" />
-            {date ? format(date, 'PPP') : 'Pick a date'}
+          <PopoverTrigger
+            className={cn(
+              buttonVariants({ variant: 'outline' }),
+              'w-full justify-start text-left font-normal'
+            )}
+          >
+            <CalendarIcon className="mr-2 h-4 w-4 text-ink-subtle" />
+            {selectedDateStr
+              ? `Fecha elegida: ${formatDatePR(selectedDateStr, 'full')}`
+              : 'Elegir otra fecha en el calendario'}
           </PopoverTrigger>
-          <PopoverContent className="w-auto p-0">
+          <PopoverContent className="w-auto p-0" align="start">
             <Calendar
               mode="single"
-              selected={date}
-              onSelect={(d) => { setDate(d); setCalOpen(false) }}
+              locale={es}
+              selected={calDate}
+              onSelect={(d) => {
+                if (d) {
+                  setCalDate(d)
+                  setSelectedDateStr(format(d, 'yyyy-MM-dd'))
+                }
+                setCalOpen(false)
+              }}
               initialFocus
             />
           </PopoverContent>
         </Popover>
       </div>
-      <div className="space-y-2">
-        <Label>Notes (optional)</Label>
-        <TemplatePicker
-          onSelect={(t) =>
-            setNotes(applyTemplate(t.body, { clientName }))
-          }
-        />
+
+      <div className="space-y-1.5">
+        <Label htmlFor="followup-notes">Nota privada para ti (opcional)</Label>
         <Textarea
-          rows={4}
-          placeholder="What to discuss or follow up on..."
+          id="followup-notes"
+          rows={3}
+          placeholder="Ej. Llamar para confirmar precualificación o coordinar visita el sábado..."
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
         />
       </div>
-      <div className="flex gap-2">
-        <Button size="sm" onClick={handleSave} disabled={saving}>
-          {saving ? 'Saving...' : 'Schedule'}
+
+      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+        <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>
+          Cancelar
         </Button>
-        <Button size="sm" variant="outline" onClick={onCancel} disabled={saving}>Cancel</Button>
+        <Button type="button" onClick={handleSave} disabled={saving}>
+          {saving ? 'Guardando…' : 'Guardar seguimiento'}
+        </Button>
       </div>
     </div>
   )

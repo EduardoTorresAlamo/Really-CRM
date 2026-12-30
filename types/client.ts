@@ -4,7 +4,7 @@ export type ClientType = 'buyer' | 'seller'
 /** The client's current engagement status with the realtor. */
 export type ClientStatus = 'active' | 'inactive' | 'closed'
 
-/** The client's position in the sales pipeline, rendered as Kanban columns. */
+/** The client's position in the sales process. */
 export type ClientStage =
   | 'lead'
   | 'contacted'
@@ -19,7 +19,7 @@ export type SaleType = 'cash' | 'loan'
 /** The category of property the client is interested in. Maps to the DB enum. */
 export type PropertyType = 'house' | 'condo' | 'apartment' | 'land' | 'commercial'
 
-/** Mirrors the `clients` table row. Fields from budget_min down are buyer-specific and null for sellers. */
+/** Mirrors the `clients` table row. */
 export interface Client {
   id: string
   realtor_id: string
@@ -32,13 +32,14 @@ export interface Client {
   notes: string | null
   budget_min: number | null
   budget_max: number | null
-  preferred_locations: string[] | null  // stored as a Postgres text[] array
-  property_types: PropertyType[] | null // stored as a Postgres text[] array
+  preferred_locations: string[] | null
+  property_types: PropertyType[] | null
   sale_type: SaleType | null
   bedrooms_min: number | null
   bedrooms_max: number | null
   bathrooms_min: number | null
   bathrooms_max: number | null
+  email_opt_out?: boolean
   created_at: string
   updated_at: string
 }

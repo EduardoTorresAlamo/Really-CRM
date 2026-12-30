@@ -4,59 +4,53 @@ import { useState } from 'react'
 import FollowUpCard from '@/components/follow-ups/FollowUpCard'
 import FollowUpForm from '@/components/follow-ups/FollowUpForm'
 import { Button } from '@/components/ui/button'
-import { Plus } from 'lucide-react'
+import { CalendarPlus, Plus } from 'lucide-react'
 import type { FollowUp } from '@/types/followUp'
 
-/**
- * Props for the FollowUpsTab component.
- */
 interface FollowUpsTabProps {
-  /** Follow-up records already loaded server-side for this client. */
   initialFollowUps: FollowUp[]
-  /** The UUID of the client these follow-ups belong to. */
   clientId: string
-  /** The client's name, forwarded to the form for template placeholder substitution. */
   clientName: string
-  /** The authenticated realtor's user ID, used when inserting new follow-up rows. */
+  clientPhone?: string | null
   realtorId: string
 }
 
-/**
- * Follow-ups tab within the client detail page.
- *
- * Manages local follow-up state optimistically. Pending follow-ups are shown first
- * so actionable items are always at the top regardless of insertion order.
- *
- * @param props - FollowUpsTabProps including initial follow-ups and identifiers.
- * @returns The follow-ups tab JSX with list and inline creation form.
- */
-export default function FollowUpsTab({ initialFollowUps, clientId, clientName, realtorId }: FollowUpsTabProps) {
+export default function FollowUpsTab({
+  initialFollowUps,
+  clientId,
+  clientName,
+  clientPhone,
+  realtorId,
+}: FollowUpsTabProps) {
   const [followUps, setFollowUps] = useState<FollowUp[]>(initialFollowUps)
   const [showForm, setShowForm] = useState(false)
 
-  /**
-   * Removes a follow-up from local state after it has been deleted from the database.
-   *
-   * @param id - The UUID of the deleted follow-up.
-   */
   function handleDelete(id: string) {
     setFollowUps((prev) => prev.filter((f) => f.id !== id))
   }
 
-  /**
-   * Marks a follow-up as completed in local state using the current timestamp,
-   * mirroring the update written to the database by FollowUpCard.
-   *
-   * @param id - The UUID of the completed follow-up.
-   */
   function handleComplete(id: string) {
     setFollowUps((prev) =>
-      prev.map((f) => f.id === id ? { ...f, completed: true, completed_at: new Date().toISOString() } : f)
+      prev.map((f) =>
+        f.id === id
+          ? {
+              ...f,
+              completed: !f.completed,
+              completed_at: !f.completed ? new Date().toISOString() : null,
+            }
+          : f
+      )
     )
   }
 
-  // Re-fetch from DB after a new follow-up is created so we have the server-generated id and timestamps
-  // Supabase client is imported dynamically to avoid instantiating it on every render
+  function handleReschedule(id: string, nextDate: string) {
+    setFollowUps((prev) =>
+      prev.map((f) =>
+        f.id === id ? { ...f, scheduled_date: nextDate, email_sent: false } : f
+      )
+    )
+  }
+
   async function handleSuccess() {
     setShowForm(false)
     const { createClient } = await import('@/lib/supabase/client')
@@ -65,6 +59,7 @@ export default function FollowUpsTab({ initialFollowUps, clientId, clientName, r
       .from('follow_ups')
       .select('*')
       .eq('client_id', clientId)
+      .eq('realtor_id', realtorId)
       .order('scheduled_date', { ascending: false })
     if (data) setFollowUps(data as FollowUp[])
   }
@@ -74,14 +69,15 @@ export default function FollowUpsTab({ initialFollowUps, clientId, clientName, r
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-between items-center">
-        <p className="text-sm text-muted-foreground">
-          {pending.length} pending · {completed.length} completed
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-ink-subtle">
+          {pending.length} pendiente{pending.length === 1 ? '' : 's'} · {completed.length}{' '}
+          completado{completed.length === 1 ? '' : 's'}
         </p>
         {!showForm && (
           <Button size="sm" onClick={() => setShowForm(true)}>
-            <Plus className="w-4 h-4 mr-2" />
-            Add Follow-up
+            <Plus className="h-4 w-4" />
+            Agendar seguimiento
           </Button>
         )}
       </div>
@@ -97,18 +93,34 @@ export default function FollowUpsTab({ initialFollowUps, clientId, clientName, r
       )}
 
       {followUps.length === 0 && !showForm ? (
-        <div className="text-center py-12 text-muted-foreground">
-          <p className="text-sm">No follow-ups scheduled yet.</p>
+        <div className="rounded-2xl border border-hairline bg-surface p-8 text-center">
+          <CalendarPlus className="mx-auto h-7 w-7 text-ink-subtle" />
+          <p className="mt-2.5 text-sm font-medium text-ink">
+            Sin seguimientos agendados
+          </p>
+          <p className="mt-1 text-xs text-ink-subtle">
+            Programa cuándo llamar o escribirle a {clientName}.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            className="mt-4"
+            onClick={() => setShowForm(true)}
+          >
+            <Plus className="h-4 w-4" />
+            Agendar seguimiento
+          </Button>
         </div>
       ) : (
-        <div className="space-y-2">
-          {/* Show pending first so actionable items are always at the top */}
+        <div className="space-y-3">
           {[...pending, ...completed].map((fu) => (
             <FollowUpCard
               key={fu.id}
               followUp={fu}
+              clientPhone={clientPhone}
               onDelete={handleDelete}
               onComplete={handleComplete}
+              onReschedule={handleReschedule}
             />
           ))}
         </div>

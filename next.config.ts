@@ -1,12 +1,22 @@
-import type { NextConfig } from "next";
+import type { NextConfig } from 'next'
+
+let supabaseOrigin = ''
+if (process.env.NEXT_PUBLIC_SUPABASE_URL) {
+  try {
+    supabaseOrigin = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin
+  } catch {
+    supabaseOrigin = ''
+  }
+}
 
 const csp = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https:",
+  `img-src 'self' data: blob: https:${supabaseOrigin ? ` ${supabaseOrigin}` : ''}`,
   "font-src 'self'",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.supabase.io https://api.anthropic.com",
+  `connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.supabase.io${supabaseOrigin ? ` ${supabaseOrigin}` : ''}`,
+  "object-src 'none'",
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",
@@ -25,6 +35,6 @@ const nextConfig: NextConfig = {
   async headers() {
     return [{ source: '/(.*)', headers: securityHeaders }]
   },
-};
+}
 
-export default nextConfig;
+export default nextConfig

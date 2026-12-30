@@ -5,26 +5,11 @@ import { createClient } from '@/lib/supabase/client'
 import { PREDEFINED_TEMPLATES } from '@/lib/email/templates'
 import type { EmailTemplate, PickableTemplate } from '@/types/emailTemplate'
 
-/**
- * Props for the TemplatePicker component.
- */
 interface TemplatePickerProps {
-  /** Invoked with the chosen template when the realtor selects one. */
   onSelect: (template: PickableTemplate) => void
-  /** Optional class applied to the <select> element. */
   className?: string
 }
 
-/**
- * A dropdown that lists predefined templates plus the realtor's custom templates
- * (fetched from Supabase on mount) and reports the selection to the parent.
- *
- * Shared by the follow-up form and the bulk-email modal. Selecting the blank
- * first option is a no-op so the picker can be reset without firing onSelect.
- *
- * @param props - TemplatePickerProps with the onSelect callback.
- * @returns The template picker JSX.
- */
 export default function TemplatePicker({ onSelect, className }: TemplatePickerProps) {
   const [custom, setCustom] = useState<PickableTemplate[]>([])
   const [value, setValue] = useState('')
@@ -59,16 +44,16 @@ export default function TemplatePicker({ onSelect, className }: TemplatePickerPr
 
   return (
     <select
-      aria-label="Choose a template"
+      aria-label="Elegir un mensaje guardado"
       value={value}
       onChange={(e) => handleChange(e.target.value)}
       className={
         className ??
-        'w-full h-9 rounded-md border border-[#e4e4e8] bg-white px-2 text-sm text-[#4b4b55] focus:outline-none focus:ring-2 focus:ring-[#1863dc]/30'
+        'min-h-11 md:min-h-9 w-full rounded-lg border border-input bg-surface px-3 text-base md:text-sm text-ink focus:outline-none focus:ring-2 focus:ring-ring/30'
       }
     >
-      <option value="">Choose a template…</option>
-      <optgroup label="Predefined">
+      <option value="">Elegir un mensaje guardado…</option>
+      <optgroup label="Listos para usar">
         {PREDEFINED_TEMPLATES.map((t) => (
           <option key={t.id} value={t.id}>
             {t.name}
@@ -76,7 +61,7 @@ export default function TemplatePicker({ onSelect, className }: TemplatePickerPr
         ))}
       </optgroup>
       {custom.length > 0 && (
-        <optgroup label="My templates">
+        <optgroup label="Mis mensajes">
           {custom.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name}
